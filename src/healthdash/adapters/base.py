@@ -16,6 +16,7 @@ class SyncResult:
     deleted: int = 0
     cursor: str | None = None
     notes: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 class Adapter(ABC):

@@ -41,6 +41,7 @@ class Training(BaseModel):
 
 
 class Config(BaseModel):
+    timezone: str = "Europe/Copenhagen"
     paths: Paths = Field(default_factory=Paths)
     targets: Targets = Field(default_factory=Targets)
     training: Training = Field(default_factory=Training)

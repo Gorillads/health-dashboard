@@ -1,5 +1,7 @@
 # Copy to config.toml (git-ignored) and adjust. Non-secret settings only.
 
+timezone = "Europe/Copenhagen"   # used to assign workouts and measurements to a local date
+
 [paths]
 data_dir = "data"            # SQLite DB, OAuth tokens, imported files
 backup_dir = ""              # e.g. "C:/Users/you/OneDrive/healthdash-backups"; empty = disabled
