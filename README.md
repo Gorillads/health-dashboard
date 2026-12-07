@@ -10,7 +10,7 @@ localhost web dashboard on top.
 | Milestone | Scope | State |
 |---|---|---|
 | M0 | Skeleton, config, DB and migrations, raw store, tests | done |
-| M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | next |
+| M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | built, awaiting real-data test |
 | M2 | Health Connect export import, plus `POST /ingest/hc` for a future Android app | |
 | M3 | Dashboard v1 with rule flags | |
 | M4 | Google Health OAuth adapter | |
@@ -47,6 +47,41 @@ uv run hd status
 ```
 
 `hd status` shows which secrets are configured (yes/no), never their values.
+
+## Hevy
+
+Needs Hevy Pro. Create a key on the API key page at https://developers.hevy.com and put it in `.env` as
+`HEVY_API_KEY=...`.
+
+```powershell
+uv run hd sync hevy            # first run backfills everything, later runs are incremental
+uv run hd hevy summary --verify
+uv run hd sync hevy --full     # re-read everything (safe to repeat)
+```
+
+`hd hevy summary` lists counts and the last 5 workouts (working sets, volume) to compare
+with the Hevy app. `--verify` compares the local workout count with Hevy's.
+
+| Stream | Endpoint | Strategy |
+|---|---|---|
+| Workouts | `GET /v1/workouts/events?since=` | Change feed. Cursor = newest event time, re-read with 10 min overlap. `updated` replaces the workout and its sets, `deleted` removes them. Stale events never overwrite newer data |
+| Exercise templates | `GET /v1/exercise_templates` | Full refresh daily, or at once when a workout uses an unknown (new custom) exercise |
+| Routines | `GET /v1/routines` | Full refresh |
+| Body measurements | `GET /v1/body_measurements` | Full refresh, replaces Hevy's rows. Weight is stored with source `hevy` but is not the source of truth |
+
+Rate limit (developers.hevy.com): 1,000 requests per 5 minutes per IP. A 429 has no
+`Retry-After`, so the client waits 30, 60, 120, then 300 s. 5xx and network errors retry
+after 1, 2, 4, 8 and 16 s. 401/403 fail at once. A failing stream keeps its cursor and the
+others still run. `hd status` shows the last error per stream.
+
+The only file that knows Hevy's HTTP API is `src/healthdash/adapters/hevy/client.py`. The
+spec it follows is https://developers.hevy.com/openapi.json.
+
+Muscle groups come from Hevy's templates. To correct one, for example a custom exercise:
+
+```sql
+INSERT INTO muscle_map_override VALUES ('TEMPLATE_ID', 'quadriceps', '["glutes"]', 'my fix');
+```
 
 ## Secrets
 
