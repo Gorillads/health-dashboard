@@ -1,0 +1,15 @@
+# Copy to config.toml (git-ignored) and adjust. Non-secret settings only.
+
+[paths]
+data_dir = "data"            # SQLite DB, OAuth tokens, imported files
+backup_dir = ""              # e.g. "C:/Users/you/OneDrive/healthdash-backups"; empty = disabled
+
+[targets]
+# Used until the MacrosFirst API provides daily targets.
+calories_kcal = 2800
+protein_g = 180
+weekly_weight_rate_pct = [0.10, 0.25]   # target band, % bodyweight per week
+
+[training]
+secondary_muscle_weight = 0.5
+e1rm_max_reps = 10

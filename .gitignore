@@ -1,0 +1,22 @@
+# Secrets and local data: never commit
+.env
+.env.*
+!.env.example
+config.toml
+data/
+backups/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.zip
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
