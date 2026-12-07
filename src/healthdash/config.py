@@ -13,7 +13,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Secrets(BaseSettings):
     """Secret values. SecretStr keeps them out of repr() and logs."""
 
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", extra="ignore",
+        env_ignore_empty=True,  # "KEY=" in .env means not set
+    )
 
     hevy_api_key: SecretStr | None = None
     google_oauth_client_file: Path | None = None

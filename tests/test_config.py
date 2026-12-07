@@ -20,3 +20,14 @@ def test_secret_not_in_repr(monkeypatch):
     s = Secrets(_env_file=None)
     assert s.hevy_api_key.get_secret_value() == "super-secret-value"
     assert "super-secret-value" not in repr(s)
+
+
+def test_empty_values_count_as_not_set(monkeypatch, tmp_path):
+    env = tmp_path / ".env"
+    env.write_text("HEVY_API_KEY=\nGOOGLE_OAUTH_CLIENT_FILE=\nMACROSFIRST_API_KEY=\n")
+    for k in ("HEVY_API_KEY", "GOOGLE_OAUTH_CLIENT_FILE", "MACROSFIRST_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    s = Secrets(_env_file=env)
+    assert s.hevy_api_key is None
+    assert s.google_oauth_client_file is None
+    assert s.macrosfirst_api_key is None
