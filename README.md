@@ -77,11 +77,21 @@ others still run. `hd status` shows the last error per stream.
 The only file that knows Hevy's HTTP API is `src/healthdash/adapters/hevy/client.py`. The
 spec it follows is https://developers.hevy.com/openapi.json.
 
-Muscle groups come from Hevy's templates. To correct one, for example a custom exercise:
+Muscle groups come from Hevy's templates. Custom exercises often have none (or `other`),
+which would leave them out of weekly volume. To fix them:
 
-```sql
-INSERT INTO muscle_map_override VALUES ('TEMPLATE_ID', 'quadriceps', '["glutes"]', 'my fix');
+```powershell
+uv run hd hevy muscles-export   # writes data\muscle_overrides.csv with suggestions
+notepad data\muscle_overrides.csv
+uv run hd hevy muscles-import   # validates everything first; nothing is written on errors
 ```
+
+The file is separated by `;` (opens in columns in Danish Excel). `secondary_muscles` is
+comma separated. Use `exclude` as primary for exercises that should not count as volume
+(stretching, mobility). Valid muscles are Hevy's list: abdominals, shoulders, biceps,
+triceps, forearms, quadriceps, hamstrings, calves, glutes, abductors, adductors, lats,
+upper_back, traps, lower_back, chest, cardio, neck, full_body, other. Rows left without a
+primary muscle are skipped. Run the export again at any time to edit existing overrides.
 
 ## Secrets
 

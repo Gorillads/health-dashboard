@@ -92,6 +92,7 @@ def hevy_summary(
                                 help="Compare the workout count with Hevy (1 API call)."),
 ) -> None:
     """Counts and recent workouts, to compare against the Hevy app."""
+    from healthdash.adapters.hevy import muscles
     from healthdash.adapters.hevy.sync import unknown_template_ids
 
     _, conn = _db()
@@ -105,7 +106,9 @@ def hevy_summary(
     typer.echo(f"Sets:              {q('SELECT COUNT(*) FROM workout_set')} ({n_warm} warm-up)")
     typer.echo(f"Templates:         {q('SELECT COUNT(*) FROM exercise_template')} "
                f"({q('SELECT COUNT(*) FROM exercise_template WHERE is_custom = 1')} custom)")
-    typer.echo(f"Routines:          {q('SELECT COUNT(*) FROM routine')}")
+    n_linked = q("SELECT COUNT(*) FROM workout WHERE routine_id IS NOT NULL")
+    typer.echo(f"Routines:          {q('SELECT COUNT(*) FROM routine')} "
+               f"({n_linked} workouts started from a routine)")
     n_body = q("SELECT COUNT(DISTINCT date) FROM body_measurement WHERE source = 'hevy'")
     typer.echo(f"Body measurements: {n_body} dates")
 
@@ -121,14 +124,14 @@ def hevy_summary(
         typer.echo(f"  {r['local_date']}  {(r['title'] or '')[:32]:32}  {r['ex']:>2} exercises  "
                    f"{r['sets']:>3} working sets  {int(r['vol'] or 0):>7,} kg volume")
 
-    unmapped = conn.execute(
-        """SELECT title FROM exercise_muscles
-           WHERE primary_muscle IS NULL OR primary_muscle IN ('other', '')""").fetchall()
+    unmapped = muscles.unmapped(conn)
     missing = unknown_template_ids(conn)
     if unmapped or missing:
         typer.echo("\nNeeds attention:")
         for r in unmapped:
             typer.echo(f"  no muscle group: {r['title']}")
+        if unmapped:
+            typer.echo("  -> fix with: uv run hd hevy muscles-export")
         if missing:
             typer.echo(f"  {len(missing)} template id(s) used in workouts but not fetched")
 
@@ -140,6 +143,40 @@ def hevy_summary(
                    f"{'MATCH' if ok else 'MISMATCH'}")
         if not ok:
             raise typer.Exit(1)
+
+
+OVERRIDES_CSV = "muscle_overrides.csv"
+
+
+@hevy_app.command("muscles-export")
+def muscles_export() -> None:
+    """Write exercises without a muscle group (with suggestions) to a CSV for review."""
+    from healthdash.adapters.hevy import muscles
+
+    cfg, conn = _db()
+    path = cfg.paths.data_dir / OVERRIDES_CSV
+    n = muscles.export_csv(conn, path)
+    typer.echo(f"Wrote {n} exercises to {path}")
+    typer.echo("Check primary_muscle and secondary_muscles (comma separated), then run:")
+    typer.echo("  uv run hd hevy muscles-import")
+
+
+@hevy_app.command("muscles-import")
+def muscles_import() -> None:
+    """Load the reviewed CSV into the muscle overrides. Rows without primary_muscle are skipped."""
+    from healthdash.adapters.hevy import muscles
+
+    cfg, conn = _db()
+    path = cfg.paths.data_dir / OVERRIDES_CSV
+    if not path.exists():
+        typer.echo(f"{path} not found. Run: uv run hd hevy muscles-export", err=True)
+        raise typer.Exit(2)
+    try:
+        n = muscles.import_csv(conn, path)
+    except muscles.OverrideError as e:
+        typer.echo(f"Nothing imported. Fix these lines:\n{e}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Imported {n} overrides. Still unmapped: {len(muscles.unmapped(conn))}")
 
 
 if __name__ == "__main__":
