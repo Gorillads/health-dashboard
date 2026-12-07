@@ -1,0 +1,62 @@
+"""Settings: secrets from .env (git-ignored), non-secret settings from config.toml."""
+
+from __future__ import annotations
+
+import tomllib
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic import BaseModel, Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Secrets(BaseSettings):
+    """Secret values. SecretStr keeps them out of repr() and logs."""
+
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+
+    hevy_api_key: SecretStr | None = None
+    google_oauth_client_file: Path | None = None
+    macrosfirst_api_key: SecretStr | None = None
+
+
+class Paths(BaseModel):
+    data_dir: Path = Path("data")
+    backup_dir: Path | None = None
+
+    @property
+    def db_path(self) -> Path:
+        return self.data_dir / "healthdash.sqlite"
+
+
+class Targets(BaseModel):
+    calories_kcal: float = 2800
+    protein_g: float = 180
+    weekly_weight_rate_pct: tuple[float, float] = (0.10, 0.25)
+
+
+class Training(BaseModel):
+    secondary_muscle_weight: float = 0.5
+    e1rm_max_reps: int = 10
+
+
+class Config(BaseModel):
+    paths: Paths = Field(default_factory=Paths)
+    targets: Targets = Field(default_factory=Targets)
+    training: Training = Field(default_factory=Training)
+
+
+def load_config(path: Path = Path("config.toml")) -> Config:
+    if not path.exists():
+        return Config()
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+    backup = raw.get("paths", {}).get("backup_dir")
+    if backup == "":
+        raw["paths"]["backup_dir"] = None
+    return Config.model_validate(raw)
+
+
+@lru_cache
+def get_secrets() -> Secrets:
+    return Secrets()
