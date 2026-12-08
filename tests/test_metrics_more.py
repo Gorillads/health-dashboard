@@ -54,3 +54,19 @@ def test_training_weeks_fills_empty_weeks():
     assert out[1] == {"week": "2026-11-30", "complete": True, "sessions": 2, "minutes": 60,
                       "avg_minutes": 60, "working_sets": 30, "tonnage_kg": 5000}
     assert out[2]["complete"] is False
+
+
+def test_wearable_tdee_uses_worn_days_only():
+    start = date(2026, 11, 1)
+    days = []
+    for i in range(14):
+        days.append({"date": start + timedelta(days=i), "kcal_in": None, "weight_kg": None,
+                     "trend_kg": None,
+                     "kcal_out": 3000 if i % 2 == 0 else 1900,   # odd days: watch off
+                     "steps": 9000 if i % 2 == 0 else 200})
+    w = calc.tdee_window(days, 14, 7700)
+    assert w["wearable_days"] == 7 and w["wearable"] == 3000
+    for d in days[:2]:
+        d["steps"] = 0                                         # now under half the days worn
+    w = calc.tdee_window(days, 14, 7700)
+    assert w["wearable_days"] == 6 and w["wearable"] is None

@@ -38,6 +38,9 @@ def send(
     path: str,
     *,
     params: dict | None = None,
+    json: dict | None = None,
+    data: dict | None = None,
+    headers: dict | None = None,
     policy: RetryPolicy = DEFAULT_POLICY,
     sleep: Callable[[float], None] = time.sleep,
 ) -> httpx.Response:
@@ -45,7 +48,8 @@ def send(
     rl_tries = se_tries = 0
     while True:
         try:
-            resp = client.request(method, path, params=params)
+            resp = client.request(method, path, params=params, json=json, data=data,
+                                  headers=headers)
         except httpx.TransportError as e:
             if se_tries >= len(policy.on_server_error):
                 raise ApiError(None, method, path, type(e).__name__) from None

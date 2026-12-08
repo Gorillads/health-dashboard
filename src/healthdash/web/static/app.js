@@ -181,7 +181,7 @@
     row('Endpoints', ws.map((w) => fmt(w.endpoints, fInt)), P === 'endpoints');
     row('MacrosFirst estimate', ws.map((w) => fmt(w.macrosfirst, fInt)), false);
     row('Formula (BMR × activity)', ws.map(() => fmt(T.formula, fInt)), P === 'formula');
-    row('Wearable (Google Health)', ws.map(() => '—'), P === 'wearable');
+    row('Wearable (Google Health)', ws.map((w) => fmt(w.wearable, fInt)), P === 'wearable');
     row('Avg intake (logged days)', ws.map((w) => fmt(w.intake_avg, fInt)), false);
     row('Trend change per week', ws.map((w) => w.weight_change_kg_per_week == null ? '—' : `${fS2(w.weight_change_kg_per_week)} kg`), false);
     const tr = body.insertRow(); const td = tr.insertCell(); td.textContent = 'Data';
@@ -196,6 +196,8 @@
     if (T.formula == null && T.formula_note) notes.push(`Formula: ${T.formula_note}.`);
     notes.push(`Wearable: ${T.wearable_note}.`);
     if (ws.every((w) => w.macrosfirst == null)) notes.push('MacrosFirst gives no estimate on a Manual plan.');
+    const wd = ws.map((w) => `${w.wearable_days}/${w.window_days}`).join(', ');
+    if (ws.some((w) => w.wearable_days)) notes.push(`Days with the watch worn: ${wd}.`);
     $('tdee-note').textContent = notes.join(' ');
   }
 
@@ -227,10 +229,11 @@
   function drawIntake(el, D) {
     const hist = new Map(D.tdee.history.map((h) => [h.week, h.tdee]));
     const rows = D.weekly.filter((w) => w.kcal_avg != null).map((w) => ({
-      week: w.week, kcal: w.kcal_avg, target: w.kcal_target_avg, tdee: hist.get(w.week) ?? null, logged: w.logged_days, complete: w.complete }));
+      week: w.week, kcal: w.kcal_avg, target: w.kcal_target_avg, tdee: hist.get(w.week) ?? null, logged: w.logged_days, complete: w.complete,
+      burn: w.kcal_out_avg, worn: w.worn_days }));
     if (!rows.length) return empty(el, 'No food logged yet');
     const W = el.clientWidth, H = 260;
-    const max = d3.max(rows.flatMap((r) => [r.kcal, r.tdee, r.target]).filter((v) => v != null));
+    const max = d3.max(rows.flatMap((r) => [r.kcal, r.tdee, r.target, r.burn]).filter((v) => v != null));
     const y = d3.scaleLinear([0, max * 1.05], [H - 24, 10]).nice();
     const svg = svgIn(el, W, H, 'Weekly average calorie intake as bars, estimated TDEE as a line, and the target as a dashed line');
     const yt = y.ticks(5), m = { l: textW(svg, yt.map(fInt)) + 10, r: 8, b: 24 };
@@ -246,8 +249,13 @@
     svg.append('path').datum(tl).attr('fill', 'none').style('stroke', C.s2).attr('stroke-width', 2).attr('d', d3.line().x(cx).y((r) => y(r.tdee)));
     svg.append('g').selectAll('circle').data(tl).join('circle').attr('r', 4).attr('cx', cx).attr('cy', (r) => y(r.tdee))
       .style('fill', C.s2).style('stroke', 'var(--panel)').attr('stroke-width', 2);
+    const bl = rows.filter((r) => r.burn != null);
+    svg.append('path').datum(bl).attr('fill', 'none').style('stroke', C.s3).attr('stroke-width', 2).attr('d', d3.line().x(cx).y((r) => y(r.burn)));
+    svg.append('g').selectAll('rect').data(bl).join('rect').attr('width', 7).attr('height', 7).attr('x', (r) => cx(r) - 3.5).attr('y', (r) => y(r.burn) - 3.5)
+      .style('fill', C.s3).style('stroke', 'var(--panel)').attr('stroke-width', 1.5);
     bandHover(el, svg, x, rows, H, m, (r) => [`Week of ${fDateLong(parse(r.week))}${r.complete ? '' : ' (in progress)'}`, [
       ['Avg intake', `${fInt(r.kcal)} kcal`, C.s1], ['Est. TDEE', fmt(r.tdee, (v) => `${fInt(v)} kcal`), C.s2],
+      ['Burned (watch)', r.burn == null ? '—' : `${fInt(r.burn)} kcal · ${r.worn} days worn`, C.s3],
       ['Target', fmt(r.target, (v) => `${fInt(v)} kcal`), null], ['Days logged', `${r.logged}`, null]]]);
   }
 
@@ -615,15 +623,76 @@
     });
   }
 
+
+  function drawGoogle(D) {
+    const G = D.google || {}, b = $('google-btn');
+    const soon = G.connected && G.days_left != null && G.days_left < 2;
+    b.hidden = !G.configured || (G.connected && !soon);
+    b.textContent = !G.connected ? (G.refresh_expires_at ? 'Reconnect Google (sign-in expired)' : 'Connect Google')
+      : `Reconnect Google (${f1(G.days_left)} days left)`;
+    b.classList.toggle('hd-urgent', !G.connected || soon);
+    if (G.auth_error) $('sync-status').textContent = `Google sign-in failed: ${G.auth_error}`;
+  }
+
+  function drawSteps(el, D) {
+    const rows = D.weekly.map((w) => ({ week: w.week, v: w.steps_avg, complete: w.complete, worn: w.worn_days }));
+    if (!rows.some((r) => r.v)) return empty(el, 'No step data yet. Connect Google Health.');
+    weekBars(el, rows, { fmt: d3.format('~s'), label: 'Average daily steps per week',
+      tip: (r) => [['Steps / day', fmt(r.v, fInt), C.s1], ['Days worn', `${r.worn}`, null]] });
+  }
+
+  function drawSleep(el, D) {
+    const rows = D.weekly.map((w) => ({ week: w.week, v: w.sleep_avg != null ? w.sleep_avg / 60 : null, complete: w.complete }));
+    if (!rows.some((r) => r.v)) return empty(el, 'No sleep data yet. Connect Google Health.');
+    const hm = (h) => `${Math.floor(h)}h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}m`;
+    weekBars(el, rows, { fmt: (v) => `${v} h`, ref: 7, label: 'Average hours asleep per night by week',
+      tip: (r) => [['Asleep / night', fmt(r.v, hm), C.s1], ['Reference', '7h 00m', null]] });
+  }
+
+  function dailyAvgChart(el, rows, title, unit, f) {
+    const box = document.createElement('div'); box.className = 'hd-subchart';
+    const h = document.createElement('div'); h.className = 'hd-subchart-h'; h.textContent = title;
+    const ch = document.createElement('div'); ch.style.position = 'relative';
+    box.append(h, ch); el.appendChild(box);
+    return () => drawDailyAvg(ch, rows, title, unit, f);
+  }
+  function drawDailyAvg(ch, rows, title, unit, f) {
+    const pts = rows.filter((r) => r.v != null);
+    if (pts.length < 2) return empty(ch, 'No data yet');
+    rows.forEach((r, i) => { const win = rows.slice(Math.max(0, i - 6), i + 1).filter((q) => q.v != null); r.avg = win.length >= 3 ? d3.mean(win, (q) => q.v) : null; });
+    const W = ch.clientWidth, H = 200;
+    const y = d3.scaleLinear(d3.extent(pts, (r) => r.v), [H - 24, 10]).nice();
+    const svg = svgIn(ch, W, H, `${title} per day with a 7-day average`);
+    const yt = y.ticks(4), m = { l: textW(svg, yt.map(f)) + 10, r: 8, b: 24 };
+    const x = d3.scaleUtc(d3.extent(rows, (r) => r.date), [m.l, W - m.r]);
+    grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, f, m.l);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fDate), H - m.b);
+    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (r) => x(r.date)).attr('cy', (r) => y(r.v)).attr('r', 2.5).style('fill', C.muted);
+    svg.append('path').datum(rows).attr('fill', 'none').style('stroke', C.s1).attr('stroke-width', 2)
+      .attr('d', d3.line().defined((r) => r.avg != null).x((r) => x(r.date)).y((r) => y(r.avg)));
+    cross(ch, svg, x, rows, W, H, m, (r) => [fDateLong(r.date), [['Day', r.v == null ? '—' : `${f(r.v)} ${unit}`, C.muted],
+      ['7-day avg', fmt(r.avg, (v) => `${f1(v)} ${unit}`), C.s1]]]);
+  }
+
+  function drawHr(el, D) {
+    const days = D.daily.slice(-D.daily_default_days);
+    if (!days.some((r) => r.resting_hr != null || r.hrv_ms != null)) return empty(el, 'No heart data yet. Connect Google Health.');
+    el.replaceChildren();
+    const draws = [dailyAvgChart(el, days.map((r) => ({ date: parse(r.date), v: r.resting_hr })), 'Resting heart rate, bpm', 'bpm', fInt),
+      dailyAvgChart(el, days.map((r) => ({ date: parse(r.date), v: r.hrv_ms })), 'Heart rate variability (RMSSD), ms', 'ms', fInt)];
+    draws.forEach((d) => d());   // draw after both boxes exist, so each gets its real width
+  }
+
   const CHARTS = [['chart-weight', drawWeight], ['chart-intake', drawIntake], ['chart-rate', drawRate],
                   ['chart-volume', drawVolume], ['chart-e1rm', drawE1rm],
                   ['chart-macros', drawMacros], ['chart-protkg', drawProtKg], ['chart-weekday', drawWeekday],
                   ['chart-fibwat', drawFibWat], ['chart-consist', drawConsist], ['chart-sessions', drawSessions],
-                  ['chart-tonnage', drawTonnage], ['chart-heat', drawHeat], ['chart-reps', drawReps], ['chart-meas', drawMeas]];
+                  ['chart-tonnage', drawTonnage], ['chart-heat', drawHeat], ['chart-reps', drawReps], ['chart-meas', drawMeas],
+                  ['chart-steps', drawSteps], ['chart-sleep', drawSleep], ['chart-hr', drawHr]];
 
   function drawAll() {
     if (!DATA) return;
-    drawWeekbar(DATA); drawText(DATA); drawTdeeTable(DATA);
+    drawWeekbar(DATA); drawText(DATA); drawTdeeTable(DATA); drawGoogle(DATA);
     try { drawPrs(DATA); } catch (e) { console.error('prs', e); }
     CHARTS.forEach(([id, fn]) => {
       const el = $(id);

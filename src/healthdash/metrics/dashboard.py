@@ -30,6 +30,13 @@ def weight_band(plan: dict | None, cfg: Config) -> tuple[tuple[float, float], st
     return (lo, hi), "config.toml"
 
 
+def wearable_note(windows: list[dict]) -> str:
+    if not any(w["wearable_days"] for w in windows):
+        return "no Google Health data yet (run: uv run hd google auth, then sync)"
+    return (f"average calories burned on days the watch was worn "
+            f"({calc.WORN_MIN_STEPS:,}+ steps), shown when worn at least half the days")
+
+
 def view_week(requested: date | None, today: date) -> date | None:
     """Monday of a past week to view, or None for the live view (this week)."""
     if requested is None:
@@ -67,14 +74,14 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
     method = cfg.tdee.primary_method
     pw = next(w for w in windows if w["window_days"] == primary_window)
     primary = {"trend_slope": pw["trend_slope"], "endpoints": pw["endpoints"],
-               "formula": formula, "wearable": None}.get(method)
+               "formula": formula, "wearable": pw["wearable"]}.get(method)
     history = []
     for wk in weeks[-WEEKS:]:
         end = date.fromisoformat(wk["week"]) + timedelta(days=6)
         upto = [d for d in complete if d["date"] <= end]
         if len(upto) >= primary_window:
             t = calc.tdee_window(upto, primary_window, cfg.tdee.kcal_per_kg)
-            history.append({"week": wk["week"], "tdee": t["trend_slope"],
+            history.append({"week": wk["week"], "tdee": t.get(method, t["trend_slope"]),
                             "intake_avg": t["intake_avg"], "quality": t["quality"]})
 
     # ---- training ----------------------------------------------------------------------
@@ -132,7 +139,7 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
         "weekday": calc.weekday_intake(complete),
         "weekly": weeks[-WEEKS:],
         "tdee": {"windows": windows, "formula": formula, "formula_note": formula_note,
-                 "wearable": None, "wearable_note": "available after Google Health (M4)",
+                 "wearable_note": wearable_note(windows),
                  "primary_method": method, "primary_window": primary_window,
                  "history": history, "kcal_per_kg": cfg.tdee.kcal_per_kg},
         "volume": {"weeks": sorted(vol), "by_week": vol, "last_complete_week":

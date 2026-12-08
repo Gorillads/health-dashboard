@@ -17,8 +17,8 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
@@ -48,7 +48,28 @@ def default_syncers(cfg: Config) -> list[tuple[str, Callable]]:
             with MacrosFirstClient(s.macrosfirst_api_key.get_secret_value()) as c:
                 return MacrosFirstAdapter(c, tz=cfg.timezone).sync(conn)
         out.append(("MacrosFirst", mf))
+    from healthdash.adapters.google_health import setup as gsetup
+    if s.google_oauth_client_file and gsetup.token_store(cfg).path.exists():
+        def google(conn):
+            from healthdash.adapters.google_health.client import GoogleHealthClient
+            from healthdash.adapters.google_health.sync import GoogleHealthAdapter
+            with GoogleHealthClient(gsetup.manager(cfg).access_token) as c:
+                return GoogleHealthAdapter(c, tz=cfg.timezone).sync(conn)
+        out.append(("Google Health", google))
     return out
+
+
+def google_state(cfg: Config, auth_error: str | None) -> dict:
+    from healthdash.adapters.google_health import oauth
+    from healthdash.adapters.google_health import setup as gsetup
+    if not gsetup.configured():
+        return {"configured": False, "connected": False, "days_left": None,
+                "refresh_expires_at": None, "auth_error": None}
+    try:
+        tok = gsetup.token_store(cfg).load()
+    except ValueError:
+        tok = None
+    return {"configured": True, **oauth.status(tok), "auth_error": auth_error}
 
 
 def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None,
@@ -60,6 +81,10 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
     tz = ZoneInfo(cfg.timezone)
     today = today or (lambda: datetime.now(tz).date())
     sync_lock = threading.Lock()
+    from healthdash.adapters.google_health import oauth
+    from healthdash.adapters.google_health import setup as gsetup
+    pending = gsetup.PendingAuth()
+    auth = {"error": None}
 
     def db():
         conn = connect(cfg.paths.db_path)
@@ -71,9 +96,20 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         """week: any date in a past week (YYYY-MM-DD) to view that week; omit for live."""
         conn = db()
         try:
-            return dashboard.build(conn, cfg, today(), week)
+            out = dashboard.build(conn, cfg, today(), week)
         finally:
             conn.close()
+        out["google"] = google_state(cfg, auth["error"])
+        return out
+
+    @app.get("/oauth/google/start")
+    def google_start(request: Request):
+        """Starts Google sign-in. Google sends the browser back to / with code and state."""
+        try:
+            url = pending.start(f"http://127.0.0.1:{request.url.port or 80}/")
+        except oauth.OAuthError as e:
+            raise HTTPException(400, str(e)) from None
+        return RedirectResponse(url, status_code=302)
 
     @app.post("/api/sync")
     def post_sync(x_healthdash: str | None = Header(default=None)):
@@ -101,7 +137,17 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
             sync_lock.release()
 
     @app.get("/")
-    def index():
+    def index(code: str | None = None, state: str | None = None, error: str | None = None):
+        if code or error:   # back from Google sign-in
+            try:
+                if error:
+                    raise oauth.OAuthError(f"Google returned: {error}")
+                pending.finish(state or "", code or "", gsetup.token_store(cfg))
+                auth["error"] = None
+            except oauth.OAuthError as e:
+                log.error("Google sign-in failed: %s", e)
+                auth["error"] = str(e)
+            return RedirectResponse("/", status_code=303)   # drops the code from the URL
         return FileResponse(STATIC / "index.html")
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

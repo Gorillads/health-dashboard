@@ -11,8 +11,11 @@ from healthdash.metrics import calc
 
 DAILY_METRICS = ("weight_kg", "kcal_in", "protein_g", "carbs_g", "fat_g", "fiber_g",
                  "water_ml", "kcal_target", "protein_target_g", "carbs_target_g",
-                 "fat_target_g", "expenditure_kcal", "steps")
-INTAKE = ("kcal_in", "protein_g", "carbs_g", "fat_g", "fiber_g", "water_ml")
+                 "fat_target_g", "expenditure_kcal", "steps", "kcal_out", "active_kcal",
+                 "resting_hr", "hrv_ms", "sleep_min")
+# Running totals for the current day: blanked for today in the live view.
+INTAKE = ("kcal_in", "protein_g", "carbs_g", "fat_g", "fiber_g", "water_ml", "steps",
+          "kcal_out", "active_kcal")
 
 
 def daily(conn: sqlite3.Connection, today: date, partial_today: bool = True) -> list[dict]:

@@ -56,6 +56,13 @@ def quality(logged: int, weighins: int, window: int) -> str:
     return "good"
 
 
+WORN_MIN_STEPS = 1000   # a day with fewer steps probably had the watch off part of the day
+
+
+def worn(d: dict) -> bool:
+    return d.get("kcal_out") is not None and (d.get("steps") or 0) >= WORN_MIN_STEPS
+
+
 def tdee_window(days: Sequence[dict], window: int, kcal_per_kg: float) -> dict:
     """Data-driven estimates for the last `window` entries of `days`
     (each: {date, kcal_in, weight_kg, trend_kg, expenditure_kcal}).
@@ -65,11 +72,15 @@ def tdee_window(days: Sequence[dict], window: int, kcal_per_kg: float) -> dict:
     trend = [d["trend_kg"] for d in w if d.get("trend_kg") is not None]
     weighins = sum(1 for d in w if d.get("weight_kg") is not None)
     mf = [d["expenditure_kcal"] for d in w if d.get("expenditure_kcal") is not None]
+    wear = [d["kcal_out"] for d in w if worn(d)]
     out = {"window_days": window, "logged_days": len(intake), "weighins": weighins,
            "quality": quality(len(intake), weighins, window),
            "intake_avg": round(mean(intake)) if intake else None,
            "trend_slope": None, "endpoints": None,
            "macrosfirst": round(mean(mf)) if mf else None,
+           "wearable_days": len(wear),
+           # wearable needs the watch on at least half the days in the window
+           "wearable": round(mean(wear)) if len(wear) >= window / 2 else None,
            "weight_change_kg_per_week": None}
     if intake and len(trend) == len(w) and len(w) >= 2 and out["quality"] != "none":
         per_day = slope(trend)
@@ -123,6 +134,11 @@ def weekly(days: Sequence[dict], today: date) -> list[dict]:
             "carbs_avg": avg("carbs_g"), "fat_avg": avg("fat_g"),
             "fiber_avg": avg("fiber_g"), "water_avg": avg("water_ml"),
             "weighins": sum(1 for d in ds if d.get("weight_kg") is not None),
+            "steps_avg": avg("steps", [d for d in ds if worn(d)]),
+            "kcal_out_avg": avg("kcal_out", [d for d in ds if worn(d)]),
+            "worn_days": sum(1 for d in ds if worn(d)),
+            "rhr_avg": avg("resting_hr", ds), "hrv_avg": avg("hrv_ms", ds),
+            "sleep_avg": avg("sleep_min", ds),
             "kcal_target_avg": avg("kcal_target", ds),
             "protein_target_avg": avg("protein_target_g", ds),
             "trend_end_kg": round(end_trend, 2) if end_trend is not None else None,

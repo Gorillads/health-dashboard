@@ -14,7 +14,7 @@ optional (backup data only).
 | M2 | MacrosFirst adapter (moved up from M6: personal API access granted) | done, verified on real data |
 | M2b | Health Connect via the HC Webhook app (optional: backup steps, sleep, HR) | on hold |
 | M3 | Dashboard v1 with rule flags, multi-method TDEE | done |
-| M4 | Google Health OAuth adapter | |
+| M4 | Google Health adapter (steps, calories burned, resting HR, HRV, sleep) | done, needs a check on real data |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -29,7 +29,7 @@ per metric, and the `daily_metric_resolved` view only returns the winners.
 | `kcal_in`, `protein_g`, `carbs_g`, `fat_g`, `fiber_g`, `water_ml` | MacrosFirst |
 | `kcal_target`, `protein_target_g`, `carbs_target_g`, `fat_target_g` | MacrosFirst (the day's goal) |
 | `expenditure_kcal` | MacrosFirst (its own TDEE estimate) |
-| `steps`, `active_kcal`, `resting_hr`, `sleep_min` | Google Health |
+| `steps`, `kcal_out`, `active_kcal`, `resting_hr`, `hrv_ms`, `sleep_min` | Google Health |
 
 To change one: `UPDATE metric_source SET source = 'macrosfirst' WHERE metric = 'kcal_in';`
 
@@ -155,6 +155,8 @@ Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--po
 | Rep ranges | Working sets in 1-5, 6-10, 11-15 and 16+ reps (12 weeks) |
 | Recent PRs | New best e1RM per exercise in the last 8 weeks |
 | Body measurements | Hevy measurements other than weight, one small chart each |
+| Steps, Sleep | Weekly averages from Google Health |
+| Resting heart rate and HRV | Daily values and 7-day averages, last 120 days |
 | Data sources | Last successful sync and last error per stream |
 
 The bodyweight chart has a 120 d / 1 y / All switch.
@@ -164,6 +166,61 @@ shows what it would have shown at the end of that Sunday: KPIs, rule flags, hard
 every chart stop at that week, and later data is left out. "Back to this week" returns to the
 live view. The chosen week is kept in the address (`#week=2026-11-23`), so reload and the
 browser's back button work. API: `GET /api/dashboard?week=YYYY-MM-DD`.
+
+## Google Health (M4)
+
+Reads steps, total and active calories burned, resting heart rate, HRV and sleep from your
+Fitbit / Pixel Watch through the Google Health API (v4). Read-only scopes only:
+
+| Scope | Used for |
+|---|---|
+| `googlehealth.activity_and_fitness.readonly` | steps, total calories, active calories |
+| `googlehealth.health_metrics_and_measurements.readonly` | resting heart rate, HRV |
+| `googlehealth.sleep.readonly` | sleep |
+
+### One-time Google Cloud setup (about 10 minutes)
+
+1. Go to https://console.cloud.google.com, sign in with the Google account your watch uses,
+   and create a project (for example `healthdash`).
+2. **APIs & Services > Library**: search "Google Health API" and click **Enable**.
+3. **Google Auth Platform > Branding**: app name `healthdash`, your email as support and
+   developer contact. Save.
+4. **Audience**: User type **External**. Under **Test users** add your own Google address.
+5. **Data Access > Add or remove scopes**: filter on "Google Health API" and tick the three
+   `.readonly` scopes in the table above. Update, then Save.
+6. **Clients > Create client**: application type **Desktop app**, name `healthdash`.
+   Download the JSON and save it outside the repo, e.g.
+   `C:\Users\<you>\healthdash-secrets\google_client.json`.
+7. Put that path in `.env`: `GOOGLE_OAUTH_CLIENT_FILE=C:\Users\<you>\healthdash-secrets\google_client.json`
+8. Sign in and sync:
+
+```powershell
+uv run hd google auth        # browser opens; choose your account, tick all boxes
+uv run hd sync google        # first run reads the last 365 days
+uv run hd google summary     # compare a few complete days with the Fitbit app
+```
+
+Google shows "Google hasn't verified this app": expected for a personal project. Click
+**Continue**. The app only talks to Google and your own PC.
+
+### Sign-in lasts 7 days in Testing mode
+
+While the project's publishing status is **Testing**, Google ends the sign-in after 7 days
+(`refresh_token_expires_in` = 604,799 s). The dashboard then shows **Reconnect Google**; one
+click and your consent renews it for another 7 days. `hd status` shows the days left.
+
+Alternative: on the **Audience** page, click **Publish app** (status "In production") without
+submitting for verification. Unverified apps are capped at 100 users, which is fine for one,
+and Google's 7-day limit applies to Testing status only. If Google refuses or the sign-in
+still expires after 7 days, go back to Testing and use Reconnect.
+
+### What gets stored
+
+* Token: `data/google_token.json` (git-ignored). Contains the refresh token: never share it.
+  `hd google disconnect` deletes it; revoke fully at https://myaccount.google.com/permissions.
+* Each sync re-reads the last 7 days (watch syncs and sleep processing arrive late).
+* Days with fewer than 1,000 steps count as "watch not worn" for the wearable TDEE and the
+  weekly step average.
 
 ## TDEE estimates
 
@@ -175,7 +232,7 @@ weigh-ins it rests on. Today is left out (still being logged).
 | Trend slope (**primary**, used by the rules) | Average intake minus the slope of a line fitted through trend weight, times 7,700 kcal/kg | Logs and weigh-ins |
 | Endpoints | Average intake minus (trend at end minus trend at start) x 7,700 / days | Logs and weigh-ins |
 | Formula | Mifflin-St Jeor BMR x activity factor | `[profile]` in `config.toml` |
-| Wearable | Total calories burned from Google Health | M4 |
+| Wearable | Average total calories burned (Google Health) on days the watch was worn; needs half the window worn | Google Health |
 | MacrosFirst | The app's own estimate, when it gives one (not on a Manual plan) | MacrosFirst |
 
 ## Secrets

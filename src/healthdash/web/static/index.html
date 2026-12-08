@@ -14,6 +14,7 @@
       <p class="hd-take" id="takeaway">Loading…</p>
     </div>
     <div class="hd-sync">
+      <a class="hd-btn hd-btn-google" id="google-btn" href="/oauth/google/start" hidden>Connect Google</a>
       <button type="button" id="sync-btn" class="hd-btn">Sync now</button>
       <div class="hd-sync-status" id="sync-status"></div>
     </div>
@@ -63,7 +64,7 @@
       <div class="hd-chart" id="chart-weight"></div></div>
     <div class="hd-card"><h2>Calories in vs estimated TDEE</h2>
       <p class="hd-sub">Weekly averages over logged days. TDEE: trend slope, 28 days</p>
-      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Avg intake</span><span><i class="hd-sw hd-c2"></i>Estimated TDEE</span><span><i class="hd-sw hd-sw-ref"></i>Target (MacrosFirst)</span></div>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Avg intake</span><span><i class="hd-sw hd-c2"></i>Estimated TDEE</span><span><i class="hd-sw hd-c3"></i>Burned (watch)</span><span><i class="hd-sw hd-sw-ref"></i>Target (MacrosFirst)</span></div>
       <div class="hd-chart" id="chart-intake"></div></div>
     <div class="hd-card"><h2>Weekly weight change</h2>
       <p class="hd-sub">Change in trend weight per week, % of bodyweight. Band: <span id="band-src">—</span></p>
@@ -110,6 +111,20 @@
       <div class="hd-chart hd-chart-auto" id="chart-consist"></div></div>
   </section>
 
+  <h2 class="hd-section">Activity and recovery</h2>
+  <section class="hd-charts" aria-label="Activity and recovery">
+    <div class="hd-card"><h2>Steps</h2>
+      <p class="hd-sub">Average steps per day by week, days the watch was worn. Google Health.</p>
+      <div class="hd-chart" id="chart-steps"></div></div>
+    <div class="hd-card"><h2>Sleep</h2>
+      <p class="hd-sub">Average hours asleep per night by week, naps left out. Google Health.</p>
+      <div class="hd-chart" id="chart-sleep"></div></div>
+    <div class="hd-card hd-wide"><h2>Resting heart rate and HRV</h2>
+      <p class="hd-sub">Daily values with a 7-day average, last 120 days. Google Health.</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-sw-dot hd-c-muted"></i>Day</span><span><i class="hd-sw hd-c1"></i>7-day average</span></div>
+      <div class="hd-chart hd-chart-auto hd-two" id="chart-hr"></div></div>
+  </section>
+
   <h2 class="hd-section">Training detail</h2>
   <section class="hd-charts" aria-label="Training detail">
     <div class="hd-card"><h2>Sessions per week</h2>
@@ -140,6 +155,7 @@
       <dt>TDEE, trend slope (primary)</dt><dd>Average intake over logged days minus the slope of a straight line through the trend weight, converted at 7,700 kcal per kg.</dd>
       <dt>TDEE, endpoints</dt><dd>Average intake minus (trend at the end minus trend at the start) divided by the days in between, at 7,700 kcal per kg.</dd>
       <dt>TDEE, formula</dt><dd>Mifflin-St Jeor resting energy times the activity factor from config.toml, using the current trend weight.</dd>
+      <dt>TDEE, wearable</dt><dd>Average total calories burned from Google Health on days the watch was worn (1,000 steps or more). Needs the watch on at least half the days in the window.</dd>
       <dt>Data quality</dt><dd>Good: food logged on at least 80% of days and at least one weigh-in per week. Low: less than that. None: too little to estimate.</dd>
       <dt>Weight change band</dt><dd>The MacrosFirst plan's weekly rate ± the tolerance in config.toml.</dd>
       <dt>PRs</dt><dd>The best e1RM of a day for an exercise, compared with every earlier session of the same exercise. The first session only sets a baseline.</dd>

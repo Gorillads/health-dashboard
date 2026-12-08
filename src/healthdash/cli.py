@@ -17,6 +17,8 @@ mf_app = typer.Typer(no_args_is_help=True, help="Inspect MacrosFirst data.")
 app.add_typer(sync_app, name="sync")
 app.add_typer(hevy_app, name="hevy")
 app.add_typer(mf_app, name="macrosfirst")
+google_app = typer.Typer(no_args_is_help=True, help="Google Health sign-in and data.")
+app.add_typer(google_app, name="google")
 
 
 @app.callback()
@@ -72,6 +74,8 @@ def status() -> None:
                       ("GOOGLE_OAUTH_CLIENT_FILE", s.google_oauth_client_file),
                       ("MACROSFIRST_API_KEY", s.macrosfirst_api_key)]:
         typer.echo(f"  {name:26} {'yes' if val else 'no'}")
+    if s.google_oauth_client_file:
+        typer.echo(f"  {'Google sign-in':26} {_google_status_text(cfg)}")
     rows = conn.execute("SELECT * FROM sync_state ORDER BY source").fetchall()
     typer.echo("Sync state:" + ("" if rows else " (no syncs yet)"))
     for r in rows:
@@ -275,3 +279,112 @@ def muscles_import() -> None:
 
 if __name__ == "__main__":
     app()
+
+
+# ---- Google Health ---------------------------------------------------------------------------
+def _google_status_text(cfg) -> str:
+    from healthdash.adapters.google_health import oauth
+    from healthdash.adapters.google_health.setup import token_store
+
+    st = oauth.status(token_store(cfg).load())
+    if not st["connected"]:
+        return "expired, run: uv run hd google auth" if st["refresh_expires_at"] \
+            else "not connected, run: uv run hd google auth"
+    if st["days_left"] is None:
+        return "connected (no expiry)"
+    return f"connected, sign-in valid {st['days_left']:.1f} more days"
+
+
+@google_app.command("auth")
+def google_auth(browser: bool = typer.Option(True, "--browser/--no-browser")) -> None:
+    """Sign in to Google in your browser and store the token in data/ (git-ignored)."""
+    from healthdash.adapters.google_health import oauth
+    from healthdash.adapters.google_health.setup import run_loopback_auth
+
+    cfg, _ = _db()
+    try:
+        tok = run_loopback_auth(cfg, open_browser=browser)
+    except oauth.OAuthError as e:
+        typer.echo(f"ERROR {e}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Google: {_google_status_text(cfg)}")
+    if tok.get("missing_scopes"):
+        typer.echo("Not granted (tick every box on the consent screen to get this data): "
+                   + ", ".join(tok["missing_scopes"]))
+
+
+@google_app.command("status")
+def google_status() -> None:
+    """Whether Google is connected and how long the sign-in lasts (never token values)."""
+    cfg, _ = _db()
+    typer.echo(f"Google: {_google_status_text(cfg)}")
+
+
+@google_app.command("disconnect")
+def google_disconnect() -> None:
+    """Delete the stored Google token. Also remove access at myaccount.google.com/permissions."""
+    from healthdash.adapters.google_health.setup import token_store
+
+    cfg, _ = _db()
+    token_store(cfg).delete()
+    typer.echo("Token deleted. To revoke access fully: myaccount.google.com/permissions")
+
+
+@sync_app.command("google")
+def sync_google(full: bool = typer.Option(False, "--full",
+                                          help="Re-read the last 365 days from Google Health.")
+                ) -> None:
+    """Sync steps, calories burned, resting heart rate, HRV and sleep."""
+    from healthdash.adapters.google_health import oauth
+    from healthdash.adapters.google_health.client import GoogleHealthClient
+    from healthdash.adapters.google_health.setup import manager
+    from healthdash.adapters.google_health.sync import GoogleHealthAdapter
+
+    cfg, conn = _db()
+    try:
+        tm = manager(cfg)
+    except oauth.OAuthError as e:
+        typer.echo(f"ERROR {e}", err=True)
+        raise typer.Exit(2) from None
+    with GoogleHealthClient(tm.access_token) as client:
+        res = GoogleHealthAdapter(client, tz=cfg.timezone).sync(conn, full=full)
+        typer.echo(f"Google Health: {res.upserted} daily values written, {res.raw_new} new raw "
+                   f"payloads, {client.requests_made} requests")
+    for n in res.notes:
+        typer.echo(f"  {n}")
+    for e in res.errors:
+        typer.echo(f"  ERROR {e}", err=True)
+    if res.errors:
+        raise typer.Exit(1)
+
+
+@google_app.command("summary")
+def google_summary(days: int = typer.Option(14, "--days")) -> None:
+    """Recent daily values, to compare with the Fitbit / Google Health app."""
+    _, conn = _db()
+    metrics = ("steps", "kcal_out", "active_kcal", "resting_hr", "hrv_ms", "sleep_min")
+    rows = conn.execute(
+        f"""SELECT date, metric, value FROM daily_metric WHERE source = 'google_health'
+            AND metric IN ({",".join("?" * len(metrics))}) ORDER BY date DESC""",
+        metrics).fetchall()
+    by: dict[str, dict] = {}
+    for r in rows:
+        by.setdefault(r["date"], {})[r["metric"]] = r["value"]
+    if not by:
+        typer.echo("No Google Health data yet. Run: uv run hd sync google")
+        return
+    first = min(by)
+    typer.echo(f"Days with data: {len(by)} (first {first})")
+    typer.echo(f"\n{'date':10} {'steps':>7} {'kcal out':>8} {'active':>7} {'RHR':>4} "
+               f"{'HRV':>5} {'sleep':>6}")
+
+    def f(v, w, fmt="{:.0f}"):
+        return (fmt.format(v) if v is not None else "-").rjust(w)
+    for d in sorted(by, reverse=True)[:days]:
+        m = by[d]
+        sl = m.get("sleep_min")
+        typer.echo(f"{d:10} {f(m.get('steps'), 7)} {f(m.get('kcal_out'), 8)} "
+                   f"{f(m.get('active_kcal'), 7)} {f(m.get('resting_hr'), 4)} "
+                   f"{f(m.get('hrv_ms'), 5)} "
+                   f"{(f'{int(sl // 60)}h{int(sl % 60):02d}' if sl else '-').rjust(6)}")
+    typer.echo("\nToday is still running; compare complete days with the app.")

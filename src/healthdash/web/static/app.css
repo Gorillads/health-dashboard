@@ -112,3 +112,7 @@ body { margin: 0; background: var(--bg); color: var(--fg); }
 .hd-wk-note { font-size: 12px; color: var(--fg-muted); }
 .hd-past .hd-weekbar .hd-select { border-color: var(--s1); }
 .hd-past .hd-wk-note { color: var(--fg); }
+.hd-btn-google { display: inline-block; text-decoration: none; margin-right: 6px; }
+.hd-btn-google.hd-urgent { border-color: var(--warn); }
+.hd-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 16px; }
+.hd-two .hd-subchart + .hd-subchart { margin-top: 0; }
