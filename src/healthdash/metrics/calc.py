@@ -205,9 +205,11 @@ def pr_events(sets: Sequence[dict], max_reps: int = 10) -> list[dict]:
     return out
 
 
-def training_weeks(sessions: Sequence[dict], today: date, n_weeks: int) -> list[dict]:
-    """Per Monday week, oldest first, including weeks without training."""
-    start = monday(today) - timedelta(weeks=n_weeks - 1)
+def training_weeks(sessions: Sequence[dict], today: date, n_weeks: int,
+                   last_week: date | None = None) -> list[dict]:
+    """Per Monday week, oldest first, ending at last_week (default: this week) and including
+    weeks without training."""
+    start = (last_week or monday(today)) - timedelta(weeks=n_weeks - 1)
     weeks = {start + timedelta(weeks=i): [] for i in range(n_weeks)}
     for s in sessions:
         wk = monday(s["date"])

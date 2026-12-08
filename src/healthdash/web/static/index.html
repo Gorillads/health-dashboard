@@ -19,17 +19,25 @@
     </div>
   </header>
 
+  <nav class="hd-weekbar" aria-label="Week to show">
+    <button type="button" class="hd-btn hd-btn-sm" id="wk-prev" aria-label="Previous week">‹</button>
+    <select id="wk-sel" class="hd-select" aria-label="Week to show"></select>
+    <button type="button" class="hd-btn hd-btn-sm" id="wk-next" aria-label="Next week">›</button>
+    <button type="button" class="hd-btn hd-btn-sm" id="wk-live" hidden>Back to this week</button>
+    <span class="hd-wk-note" id="wk-note"></span>
+  </nav>
+
   <section class="hd-tiles" id="kpis" aria-label="Headline figures">
     <div class="hd-tile"><div class="hd-tl">Trend weight</div>
       <div class="hd-tv"><span id="k-trend">—</span><span class="hd-unit"> kg</span></div>
       <div class="hd-ts" id="k-trend-s">—</div></div>
-    <div class="hd-tile"><div class="hd-tl">Weight change, last full week</div>
+    <div class="hd-tile"><div class="hd-tl" id="k-rate-l">Weight change, last full week</div>
       <div class="hd-tv"><span id="k-rate">—</span><span class="hd-unit"> %/wk</span></div>
       <div class="hd-ts" id="k-rate-s">—</div></div>
-    <div class="hd-tile"><div class="hd-tl">Calories, last 7 days avg</div>
+    <div class="hd-tile"><div class="hd-tl" id="k-kcal-l">Calories, last 7 days avg</div>
       <div class="hd-tv"><span id="k-kcal">—</span><span class="hd-unit"> kcal</span></div>
       <div class="hd-ts" id="k-kcal-s">—</div></div>
-    <div class="hd-tile"><div class="hd-tl">Protein, last 7 days avg</div>
+    <div class="hd-tile"><div class="hd-tl" id="k-prot-l">Protein, last 7 days avg</div>
       <div class="hd-tv"><span id="k-prot">—</span><span class="hd-unit"> g</span></div>
       <div class="hd-ts" id="k-prot-s">—</div></div>
     <div class="hd-tile"><div class="hd-tl">Estimated TDEE</div>

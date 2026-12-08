@@ -67,10 +67,11 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         return conn
 
     @app.get("/api/dashboard")
-    def get_dashboard():
+    def get_dashboard(week: date | None = None):
+        """week: any date in a past week (YYYY-MM-DD) to view that week; omit for live."""
         conn = db()
         try:
-            return dashboard.build(conn, cfg, today())
+            return dashboard.build(conn, cfg, today(), week)
         finally:
             conn.close()
 

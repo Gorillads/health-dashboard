@@ -90,3 +90,30 @@ def test_build_training_extras(conn):
     assert len(out["weekday"]) == 7
     assert out["daily"][0]["date"] == "2026-09-29"           # full history, not 120 days
 
+
+
+def test_view_week_normalises_and_rejects_current_or_future():
+    assert dashboard.view_week(None, TODAY) is None
+    assert dashboard.view_week(date(2026, 11, 26), TODAY) == date(2026, 11, 23)  # Thu -> Mon
+    assert dashboard.view_week(date(2026, 12, 7), TODAY) is None                 # this week
+    assert dashboard.view_week(date(2027, 1, 4), TODAY) is None                  # future
+
+
+def test_build_past_week_reads_nothing_later(conn):
+    seed(conn)
+    live = dashboard.build(conn, Config(), TODAY)
+    past = dashboard.build(conn, Config(), TODAY, date(2026, 11, 18))  # a Wednesday
+    assert past["view"] == {"week": "2026-11-16", "this_week": "2026-12-07",
+                            "first_week": "2026-09-28"}
+    assert live["view"]["week"] is None
+    assert past["today"] == "2026-12-08"
+    # data ends on that Sunday, and Sunday's intake counts (the day is over)
+    assert past["daily"][-1]["date"] == "2026-11-22" and past["daily"][-1]["kcal_in"] == 3000
+    assert past["volume"]["last_complete_week"] == "2026-11-16"
+    assert past["weekly"][-1]["week"] == "2026-11-16" and past["weekly"][-1]["complete"]
+    assert past["training"]["weeks"][-1]["week"] == "2026-11-16"
+    assert past["kpi"]["logged_days_7d"] == 7
+    # squat sessions after 22 Nov are not seen: fewer e1RM weeks and PRs than live
+    assert len(past["e1rm"]["Squat"]) < len(live["e1rm"]["Squat"])
+    assert all(p["date"] <= "2026-11-22" for p in past["training"]["prs"])
+    assert all(w["week"] <= "2026-11-16" for w in past["e1rm"]["Squat"])

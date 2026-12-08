@@ -14,6 +14,8 @@
   const fmt = (v, f) => (v == null ? '—' : f(v));
   const muscleName = (m) => m.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
   let DATA = null, W_RANGE = 120;
+  const fIso = d3.utcFormat('%Y-%m-%d'), fWk = d3.utcFormat('%V');
+  const hashWeek = () => { const m = /week=(\d{4}-\d{2}-\d{2})/.exec(location.hash); return m ? m[1] : null; };
 
   // ---- helpers -------------------------------------------------------------------------
   function svgIn(el, w, h, label) {
@@ -103,11 +105,16 @@
   function drawText(D) {
     const k = D.kpi, band = D.weight_band.pct;
     const warn = D.flags.filter((f) => f.status === 'warn').length;
+    const past = D.view && D.view.week;
+    const pastEnd = past ? d3.utcDay.offset(parse(past), 6) : null;
+    $('k-rate-l').textContent = past ? 'Weight change, selected week' : 'Weight change, last full week';
+    $('k-kcal-l').textContent = past ? 'Calories, selected week avg' : 'Calories, last 7 days avg';
+    $('k-prot-l').textContent = past ? 'Protein, selected week avg' : 'Protein, last 7 days avg';
     const parts = [];
     if (k.trend_kg != null) parts.push(`Trend weight is ${f1(k.trend_kg)} kg`);
-    if (k.rate_pct != null) parts.push(`changing ${fS2(k.rate_pct)}% per week last full week (band ${fS2(band[0])} to ${fS2(band[1])}%)`);
-    let s = parts.join(', ') + (parts.length ? '. ' : '');
-    if (k.kcal_7d != null) s += `Calories averaged ${fInt(k.kcal_7d)} kcal over the last 7 days` + (k.kcal_target_7d ? ` against a target of ${fInt(k.kcal_target_7d)}` : '') + '. ';
+    if (k.rate_pct != null) parts.push(`changing ${fS2(k.rate_pct)}% per week ${past ? 'that week' : 'last full week'} (band ${fS2(band[0])} to ${fS2(band[1])}%)`);
+    let s = (past ? `Week ${fWk(parse(past))}, ${fDate(parse(past))} to ${fDateLong(pastEnd)}: ` : '') + parts.join(', ') + (parts.length ? '. ' : '');
+    if (k.kcal_7d != null) s += `Calories averaged ${fInt(k.kcal_7d)} kcal ${past ? 'that week' : 'over the last 7 days'}` + (k.kcal_target_7d ? ` against a target of ${fInt(k.kcal_target_7d)}` : '') + '. ';
     if (k.tdee != null) s += `Estimated TDEE ${fInt(k.tdee)} kcal. `;
     s += `${warn} of ${D.flags.length} rules need attention.`;
     $('takeaway').textContent = s;
@@ -616,7 +623,7 @@
 
   function drawAll() {
     if (!DATA) return;
-    drawText(DATA); drawTdeeTable(DATA);
+    drawWeekbar(DATA); drawText(DATA); drawTdeeTable(DATA);
     try { drawPrs(DATA); } catch (e) { console.error('prs', e); }
     CHARTS.forEach(([id, fn]) => {
       const el = $(id);
@@ -624,9 +631,40 @@
     });
   }
 
+  function drawWeekbar(D) {
+    const V = D.view, sel = $('wk-sel');
+    document.body.classList.toggle('hd-past', !!V.week);
+    const opts = [['', `This week (live), week ${fWk(parse(V.this_week))}`]];
+    if (V.first_week) {
+      for (let d = d3.utcWeek.offset(parse(V.this_week), -1); d >= parse(V.first_week); d = d3.utcWeek.offset(d, -1)) {
+        opts.push([fIso(d), `Week ${fWk(d)} · ${fDate(d)} to ${fDateLong(d3.utcDay.offset(d, 6))}`]);
+      }
+    }
+    sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; return o; }));
+    sel.value = V.week || '';
+    const i = sel.selectedIndex;
+    $('wk-prev').disabled = i >= opts.length - 1;
+    $('wk-next').disabled = i <= 0;
+    $('wk-live').hidden = !V.week;
+    $('wk-note').textContent = V.week
+      ? `Showing everything as it stood at the end of Sunday ${fDateLong(d3.utcDay.offset(parse(V.week), 6))}. Later data is left out.`
+      : '';
+  }
+  function goWeek(v) {
+    const h = v ? `#week=${v}` : '';
+    if (location.hash !== h) history.pushState(null, '', h || location.pathname);
+    load();
+  }
+  $('wk-sel').addEventListener('change', (e) => goWeek(e.target.value));
+  $('wk-prev').addEventListener('click', () => { const s = $('wk-sel'); if (s.selectedIndex < s.options.length - 1) goWeek(s.options[s.selectedIndex + 1].value); });
+  $('wk-next').addEventListener('click', () => { const s = $('wk-sel'); if (s.selectedIndex > 0) goWeek(s.options[s.selectedIndex - 1].value); });
+  $('wk-live').addEventListener('click', () => goWeek(''));
+  window.addEventListener('popstate', () => load());
+
   async function load() {
     try {
-      const r = await fetch('/api/dashboard');
+      const wk = hashWeek();
+      const r = await fetch('/api/dashboard' + (wk ? `?week=${wk}` : ''));
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       DATA = await r.json(); drawAll();
     } catch (e) {

@@ -159,6 +159,12 @@ Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--po
 
 The bodyweight chart has a 120 d / 1 y / All switch.
 
+**Week picker.** Under the title, choose any past week (or step with ‹ ›). The whole page then
+shows what it would have shown at the end of that Sunday: KPIs, rule flags, hard sets, PRs and
+every chart stop at that week, and later data is left out. "Back to this week" returns to the
+live view. The chosen week is kept in the address (`#week=2026-11-23`), so reload and the
+browser's back button work. API: `GET /api/dashboard?week=YYYY-MM-DD`.
+
 ## TDEE estimates
 
 Shown side by side for 14, 28 and 56-day windows, each with how many logged days and

@@ -61,3 +61,10 @@ def test_sync_runs_sources_and_reports_errors(cfg):
 def test_no_api_docs_exposed(cfg):
     c = client(cfg)
     assert c.get("/docs").status_code == 404 and c.get("/openapi.json").status_code == 404
+
+
+def test_dashboard_week_parameter(cfg):
+    c = client(cfg)
+    assert c.get("/api/dashboard?week=2026-11-18").json()["view"]["week"] == "2026-11-16"
+    assert c.get("/api/dashboard").json()["view"]["week"] is None
+    assert c.get("/api/dashboard?week=not-a-date").status_code == 422

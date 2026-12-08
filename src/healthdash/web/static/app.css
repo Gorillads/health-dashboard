@@ -106,3 +106,9 @@ body { margin: 0; background: var(--bg); color: var(--fg); }
 .hd-subchart + .hd-subchart { margin-top: 10px; }
 .hd-subchart-h { font-size: 12px; color: var(--fg-muted); }
 #pr-table td:nth-child(2), #pr-table th:nth-child(2) { text-align: left; }
+.hd-weekbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: -8px; }
+.hd-btn-sm { padding: 4px 12px; font-size: 14px; }
+.hd-select { font: inherit; font-size: 14px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel); color: var(--fg); }
+.hd-wk-note { font-size: 12px; color: var(--fg-muted); }
+.hd-past .hd-weekbar .hd-select { border-color: var(--s1); }
+.hd-past .hd-wk-note { color: var(--fg); }
