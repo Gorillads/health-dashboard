@@ -10,8 +10,8 @@ localhost web dashboard on top.
 | Milestone | Scope | State |
 |---|---|---|
 | M0 | Skeleton, config, DB and migrations, raw store, tests | done |
-| M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | built, awaiting real-data test |
-| M2 | Health Connect export import, plus `POST /ingest/hc` for a future Android app | |
+| M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | done, verified on real data |
+| M2 | Health Connect export import, plus `POST /ingest/hc` for a future Android app | next |
 | M3 | Dashboard v1 with rule flags | |
 | M4 | Google Health OAuth adapter | |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
