@@ -217,6 +217,28 @@ def macrosfirst_summary(days: int = typer.Option(7, help="How many recent days t
                    f"{fmt(r['e']):>7}")
 
 
+@app.command()
+def serve(
+    port: int = typer.Option(8765, help="Port on 127.0.0.1."),
+    browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the dashboard."),
+) -> None:
+    """Run the dashboard on http://127.0.0.1:PORT (only reachable from this PC)."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from healthdash.web.app import create_app
+
+    cfg, conn = _db()
+    conn.close()
+    url = f"http://127.0.0.1:{port}/"
+    typer.echo(f"Dashboard: {url}  (Ctrl+C to stop)")
+    if browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    uvicorn.run(create_app(cfg), host="127.0.0.1", port=port, log_level="warning")
+
+
 OVERRIDES_CSV = "muscle_overrides.csv"
 
 
