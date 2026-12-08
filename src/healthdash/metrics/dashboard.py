@@ -12,7 +12,11 @@ from healthdash.metrics import calc, load
 DAILY_DAYS = 120
 WEEKS = 16
 E1RM_WEEKS = 26
-VOLUME_WEEKS = 8
+VOLUME_WEEKS = 12
+TRAINING_WEEKS = 26
+REP_RANGE_WEEKS = 12
+PR_WEEKS = 8
+PR_MAX = 12
 
 
 def weight_band(plan: dict | None, cfg: Config) -> tuple[tuple[float, float], str]:
@@ -60,6 +64,11 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date) -> dict:
     e1rm = load.e1rm_by_week(conn, cfg.training.main_lifts,
                              calc.monday(today) - timedelta(weeks=E1RM_WEEKS),
                              cfg.training.e1rm_max_reps)
+    sess = load.sessions(conn, calc.monday(today) - timedelta(weeks=TRAINING_WEEKS))
+    reps_since = calc.monday(today) - timedelta(weeks=REP_RANGE_WEEKS)
+    pr_since = (today - timedelta(weeks=PR_WEEKS)).isoformat()
+    prs = [p for p in calc.pr_events(load.lift_sets(conn), cfg.training.e1rm_max_reps)
+           if p["date"] >= pr_since][::-1][:PR_MAX]
     known = load.exercise_titles(conn)
     unmatched = [lift for lift, titles in cfg.training.main_lifts.items()
                  if not set(titles) & known]
@@ -96,7 +105,9 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date) -> dict:
         "today": today.isoformat(),
         "kpi": kpi,
         "flags": flags,
-        "daily": [iso(d) for d in days[-DAILY_DAYS:]],
+        "daily": [iso(d) for d in days],
+        "daily_default_days": DAILY_DAYS,
+        "weekday": calc.weekday_intake(complete),
         "weekly": weeks[-WEEKS:],
         "tdee": {"windows": windows, "formula": formula, "formula_note": formula_note,
                  "wearable": None, "wearable_note": "available after Google Health (M4)",
@@ -108,6 +119,11 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date) -> dict:
         "e1rm": {lift: [{"week": w, "e1rm_kg": v} for w, v in rows]
                  for lift, rows in e1rm.items()},
         "e1rm_unmatched": unmatched,
+        "training": {"weeks": calc.training_weeks(sess, today, TRAINING_WEEKS),
+                     "rep_ranges": load.rep_ranges(conn, reps_since),
+                     "rep_range_weeks": REP_RANGE_WEEKS,
+                     "prs": prs, "pr_weeks": PR_WEEKS},
+        "measurements": load.measurements(conn),
         "plan": plan,
         "weight_band": {"pct": list(band), "source": band_source},
         "sync": load.sync_state(conn),

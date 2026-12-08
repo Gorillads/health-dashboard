@@ -120,6 +120,9 @@ def weekly(days: Sequence[dict], today: date) -> list[dict]:
             "complete": wk + timedelta(days=6) < today,
             "logged_days": len(logged),
             "kcal_avg": avg("kcal_in"), "protein_avg": avg("protein_g"),
+            "carbs_avg": avg("carbs_g"), "fat_avg": avg("fat_g"),
+            "fiber_avg": avg("fiber_g"), "water_avg": avg("water_ml"),
+            "weighins": sum(1 for d in ds if d.get("weight_kg") is not None),
             "kcal_target_avg": avg("kcal_target", ds),
             "protein_target_avg": avg("protein_target_g", ds),
             "trend_end_kg": round(end_trend, 2) if end_trend is not None else None,
@@ -150,6 +153,74 @@ def set_volume(primary: str | None, secondary: Sequence[str], secondary_weight: 
     for m in secondary:
         if m not in NOT_COUNTED and m != primary:
             out[m] = out.get(m, 0) + secondary_weight
+    return out
+
+
+REP_RANGES = ((1, 5, "1-5"), (6, 10, "6-10"), (11, 15, "11-15"), (16, None, "16+"))
+
+
+def rep_range(reps: float | None) -> str | None:
+    if not reps or reps < 1:
+        return None
+    for lo, hi, name in REP_RANGES:
+        if reps >= lo and (hi is None or reps <= hi):
+            return name
+    return None
+
+
+def weekday_intake(days: Sequence[dict], n_weeks: int = 8) -> list[dict]:
+    """Average intake and target per weekday (0 = Monday) over the last n_weeks of complete
+    days. Unlogged days are left out, not counted as zero."""
+    recent = days[-n_weeks * 7:]
+    out = []
+    for wd in range(7):
+        ds = [d for d in recent if d["date"].weekday() == wd]
+        kc = [d["kcal_in"] for d in ds if d.get("kcal_in") is not None]
+        tg = [d["kcal_target"] for d in ds if d.get("kcal_target") is not None]
+        out.append({"weekday": wd, "kcal_avg": round(mean(kc)) if kc else None,
+                    "target_avg": round(mean(tg)) if tg else None, "logged": len(kc)})
+    return out
+
+
+def pr_events(sets: Sequence[dict], max_reps: int = 10) -> list[dict]:
+    """New best e1RM per exercise, oldest first. `sets` need date, title, weight_kg, reps and
+    must be in time order. The first session of an exercise sets a baseline, not a PR."""
+    day_best: dict[tuple[str, str], dict] = {}
+    for s in sets:
+        v = e1rm_epley(s["weight_kg"], s["reps"], max_reps)
+        if v is None:
+            continue
+        key = (s["title"], s["date"])
+        if key not in day_best or v > day_best[key]["e1rm"]:
+            day_best[key] = {**s, "e1rm": v}
+    best: dict[str, float] = {}
+    out = []
+    for (title, d), s in sorted(day_best.items(), key=lambda kv: kv[0][1]):
+        prev = best.get(title)
+        if prev is not None and s["e1rm"] > prev + 0.05:
+            out.append({"date": d, "exercise": title, "weight_kg": s["weight_kg"],
+                        "reps": s["reps"], "e1rm": round(s["e1rm"], 1),
+                        "prev_e1rm": round(prev, 1)})
+        best[title] = max(prev or 0, s["e1rm"])
+    return out
+
+
+def training_weeks(sessions: Sequence[dict], today: date, n_weeks: int) -> list[dict]:
+    """Per Monday week, oldest first, including weeks without training."""
+    start = monday(today) - timedelta(weeks=n_weeks - 1)
+    weeks = {start + timedelta(weeks=i): [] for i in range(n_weeks)}
+    for s in sessions:
+        wk = monday(s["date"])
+        if wk in weeks:
+            weeks[wk].append(s)
+    out = []
+    for wk, ss in weeks.items():
+        mins = [s["minutes"] for s in ss if s.get("minutes")]
+        out.append({"week": wk.isoformat(), "complete": wk + timedelta(days=6) < today,
+                    "sessions": len(ss), "minutes": round(sum(mins)),
+                    "avg_minutes": round(mean(mins)) if mins else None,
+                    "working_sets": sum(s["working_sets"] for s in ss),
+                    "tonnage_kg": round(sum(s["tonnage_kg"] for s in ss))})
     return out
 
 

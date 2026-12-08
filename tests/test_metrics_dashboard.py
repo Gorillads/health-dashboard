@@ -71,3 +71,22 @@ def test_build_on_empty_db(conn):
     out = dashboard.build(conn, Config(), TODAY)
     assert out["daily"] == [] and out["kpi"]["trend_kg"] is None
     assert all(f["status"] in ("none", "ok", "warn") for f in out["flags"])
+
+
+def test_build_training_extras(conn):
+    seed(conn)
+    conn.execute("INSERT INTO body_measurement VALUES ('2026-11-01', 'waist_cm', 'hevy', 90, 'x')")
+    conn.execute("INSERT INTO body_measurement VALUES ('2026-11-01', 'weight_kg', 'hevy', 50, 'x')")
+    out = dashboard.build(conn, Config(), TODAY)
+    t = out["training"]
+    wk = {w["week"]: w for w in t["weeks"]}
+    # each seeded week: one session, 4 squat working sets (warm-up and stretching left out)
+    s = wk[out["volume"]["last_complete_week"]]
+    assert s["sessions"] == 1 and s["working_sets"] == 4 and s["tonnage_kg"] == 4 * 150 * 5
+    assert t["rep_ranges"]["1-5"] == 24 and t["rep_ranges"]["6-10"] == 0
+    # squat goes up 2 kg every week: 5 PRs after the baseline, newest first
+    assert len(t["prs"]) == 5 and t["prs"][0]["weight_kg"] == 150
+    assert out["measurements"] == {"waist_cm": [{"date": "2026-11-01", "value": 90}]}
+    assert len(out["weekday"]) == 7
+    assert out["daily"][0]["date"] == "2026-09-29"           # full history, not 120 days
+

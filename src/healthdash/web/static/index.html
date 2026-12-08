@@ -47,8 +47,10 @@
   </section>
 
   <section class="hd-charts" aria-label="Nutrition and bodyweight">
-    <div class="hd-card"><h2>Bodyweight</h2>
-      <p class="hd-sub">Daily weigh-ins from MacrosFirst and the smoothed trend, last 120 days</p>
+    <div class="hd-card"><div class="hd-card-head"><h2>Bodyweight</h2>
+        <div class="hd-seg" id="w-range" role="group" aria-label="Time range">
+          <button type="button" data-days="120" aria-pressed="true">120 d</button><button type="button" data-days="365" aria-pressed="false">1 y</button><button type="button" data-days="0" aria-pressed="false">All</button></div></div>
+      <p class="hd-sub">Daily weigh-ins from MacrosFirst and the smoothed trend, <span id="w-range-lab">last 120 days</span></p>
       <div class="hd-legend"><span><i class="hd-sw hd-sw-dot hd-c-muted"></i>Weigh-in</span><span><i class="hd-sw hd-c1"></i>Trend</span></div>
       <div class="hd-chart" id="chart-weight"></div></div>
     <div class="hd-card"><h2>Calories in vs estimated TDEE</h2>
@@ -77,6 +79,52 @@
       <p class="hd-sub hd-note" id="e1rm-note"></p></div>
   </section>
 
+
+  <h2 class="hd-section">Nutrition detail</h2>
+  <section class="hd-charts" aria-label="Nutrition detail">
+    <div class="hd-card"><h2>Macros per week</h2>
+      <p class="hd-sub">Weekly average kcal from protein (4 kcal/g), carbs (4) and fat (9), logged days only</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Protein</span><span><i class="hd-sw hd-c2"></i>Carbs</span><span><i class="hd-sw hd-c3"></i>Fat</span><span><i class="hd-sw hd-sw-ref"></i>Calorie target</span></div>
+      <div class="hd-chart" id="chart-macros"></div></div>
+    <div class="hd-card"><h2>Protein per kg bodyweight</h2>
+      <p class="hd-sub">Grams per kg of trend weight, last 120 days</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-sw-dot hd-c-muted"></i>Day</span><span><i class="hd-sw hd-c1"></i>7-day average</span><span><i class="hd-sw hd-sw-ref"></i>Target</span></div>
+      <div class="hd-chart" id="chart-protkg"></div></div>
+    <div class="hd-card"><h2>Calories by weekday</h2>
+      <p class="hd-sub">Average over logged days, last 8 weeks</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Avg intake</span><span><i class="hd-sw hd-sw-ref"></i>Target</span></div>
+      <div class="hd-chart" id="chart-weekday"></div></div>
+    <div class="hd-card"><h2>Fiber and water</h2>
+      <p class="hd-sub">Weekly averages over logged days, last 16 weeks</p>
+      <div class="hd-chart" id="chart-fibwat"></div></div>
+    <div class="hd-card hd-wide"><h2>Logging consistency</h2>
+      <p class="hd-sub">Days per week with food logged, with a weigh-in, and with a workout. Last 16 weeks; darker is more days.</p>
+      <div class="hd-chart hd-chart-auto" id="chart-consist"></div></div>
+  </section>
+
+  <h2 class="hd-section">Training detail</h2>
+  <section class="hd-charts" aria-label="Training detail">
+    <div class="hd-card"><h2>Sessions per week</h2>
+      <p class="hd-sub">Workouts logged in Hevy, last 26 weeks. Dashed line: average of complete weeks.</p>
+      <div class="hd-chart" id="chart-sessions"></div></div>
+    <div class="hd-card"><h2>Weekly tonnage</h2>
+      <p class="hd-sub">kg × reps summed over working sets, last 26 weeks. Bodyweight exercises add 0.</p>
+      <div class="hd-chart" id="chart-tonnage"></div></div>
+    <div class="hd-card hd-wide"><h2>Hard sets per muscle, by week</h2>
+      <p class="hd-sub">Last 12 weeks. Primary muscle 1 set, secondary 0.5. Outlined: tracked muscle outside <span id="heat-band">—</span> sets.</p>
+      <div class="hd-chart hd-chart-auto" id="chart-heat"></div></div>
+    <div class="hd-card"><h2>Rep ranges</h2>
+      <p class="hd-sub">Working sets of strength exercises, last 12 weeks</p>
+      <div class="hd-chart hd-chart-auto" id="chart-reps"></div></div>
+    <div class="hd-card"><h2>Recent PRs</h2>
+      <p class="hd-sub">New best e1RM per exercise (sets of 10 reps or fewer), last 8 weeks, newest 12</p>
+      <div class="hd-table-wrap"><table class="hd-table hd-num" id="pr-table"></table></div>
+      <p class="hd-empty" id="pr-empty" hidden>No new PRs in the last 8 weeks</p></div>
+    <div class="hd-card hd-wide"><h2>Body measurements</h2>
+      <p class="hd-sub">From Hevy. Weight is left out here because MacrosFirst is the source for weight.</p>
+      <div class="hd-multi" id="chart-meas"></div></div>
+  </section>
+
   <details class="hd-notes">
     <summary>How the numbers are worked out</summary>
     <dl>
@@ -86,6 +134,8 @@
       <dt>TDEE, formula</dt><dd>Mifflin-St Jeor resting energy times the activity factor from config.toml, using the current trend weight.</dd>
       <dt>Data quality</dt><dd>Good: food logged on at least 80% of days and at least one weigh-in per week. Low: less than that. None: too little to estimate.</dd>
       <dt>Weight change band</dt><dd>The MacrosFirst plan's weekly rate ± the tolerance in config.toml.</dd>
+      <dt>PRs</dt><dd>The best e1RM of a day for an exercise, compared with every earlier session of the same exercise. The first session only sets a baseline.</dd>
+      <dt>Tonnage</dt><dd>Weight × reps over working sets. Warm-ups and exercises set to "exclude" are left out.</dd>
       <dt>Hard sets</dt><dd>Working sets from Hevy, warm-ups excluded. Exercises set to "exclude" (e.g. stretching) do not count.</dd>
     </dl>
   </details>

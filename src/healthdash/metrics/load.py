@@ -5,12 +5,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from healthdash.metrics import calc
 
-DAILY_METRICS = ("weight_kg", "kcal_in", "protein_g", "carbs_g", "fat_g", "kcal_target",
-                 "protein_target_g", "expenditure_kcal", "steps")
+DAILY_METRICS = ("weight_kg", "kcal_in", "protein_g", "carbs_g", "fat_g", "fiber_g",
+                 "water_ml", "kcal_target", "protein_target_g", "carbs_target_g",
+                 "fat_target_g", "expenditure_kcal", "steps")
+INTAKE = ("kcal_in", "protein_g", "carbs_g", "fat_g", "fiber_g", "water_ml")
 
 
 def daily(conn: sqlite3.Connection, today: date) -> list[dict]:
@@ -31,7 +33,7 @@ def daily(conn: sqlite3.Connection, today: date) -> list[dict]:
         d = first + timedelta(days=i)
         days.append({"date": d, **{m: None for m in DAILY_METRICS},
                      **by_date.get(d.isoformat(), {})})
-    for k in ("kcal_in", "protein_g", "carbs_g", "fat_g"):
+    for k in INTAKE:
         days[-1][k] = None if days[-1]["date"] == today else days[-1][k]
     for d, t in zip(days, calc.ema_trend([d["weight_kg"] for d in days]), strict=True):
         d["trend_kg"] = t
@@ -96,3 +98,69 @@ def sync_state(conn: sqlite3.Connection) -> list[dict]:
 
 def exercise_titles(conn: sqlite3.Connection) -> set[str]:
     return {r[0] for r in conn.execute("SELECT DISTINCT title FROM workout_exercise")}
+
+
+_WORKING_SETS = """
+    SELECT w.id, w.local_date, w.start_time, w.end_time, e.title, m.primary_muscle,
+           s.weight_kg, s.reps
+    FROM workout w
+    JOIN workout_set s ON s.workout_id = w.id
+    JOIN workout_exercise e ON e.workout_id = s.workout_id AND e.idx = s.exercise_idx
+    LEFT JOIN exercise_muscles m ON m.exercise_template_id = e.exercise_template_id
+    WHERE s.set_type != 'warmup' AND w.local_date >= ?
+    ORDER BY w.start_time, e.idx, s.idx"""
+
+
+def _minutes(start: str, end: str | None) -> float | None:
+    if not end:
+        return None
+    m = (datetime.fromisoformat(end) - datetime.fromisoformat(start)).total_seconds() / 60
+    return m if 0 < m < 600 else None
+
+
+def sessions(conn: sqlite3.Connection, since: date) -> list[dict]:
+    """One dict per workout: date, minutes, working sets and tonnage (kg x reps).
+    Exercises mapped to "exclude" (stretching etc.) do not count as sets."""
+    out: dict[str, dict] = {}
+    for w in conn.execute("SELECT id, local_date, start_time, end_time FROM workout "
+                          "WHERE local_date >= ?", (since.isoformat(),)):
+        out[w["id"]] = {"date": date.fromisoformat(w["local_date"]),
+                        "minutes": _minutes(w["start_time"], w["end_time"]),
+                        "working_sets": 0, "tonnage_kg": 0.0}
+    for r in conn.execute(_WORKING_SETS, (since.isoformat(),)):
+        if r["primary_muscle"] == "exclude" or r["id"] not in out:
+            continue
+        o = out[r["id"]]
+        o["working_sets"] += 1
+        if r["weight_kg"] and r["reps"]:
+            o["tonnage_kg"] += r["weight_kg"] * r["reps"]
+    return sorted(out.values(), key=lambda s: s["date"])
+
+
+def rep_ranges(conn: sqlite3.Connection, since: date) -> dict[str, int]:
+    """Working sets per rep range, strength work only (no cardio or excluded exercises)."""
+    out = {name: 0 for _, _, name in calc.REP_RANGES}
+    for r in conn.execute(_WORKING_SETS, (since.isoformat(),)):
+        if r["primary_muscle"] in calc.NOT_COUNTED:
+            continue
+        name = calc.rep_range(r["reps"])
+        if name:
+            out[name] += 1
+    return out
+
+
+def lift_sets(conn: sqlite3.Connection) -> list[dict]:
+    """All weighted working sets ever, in time order, for PR detection."""
+    return [{"date": r["local_date"], "title": r["title"], "weight_kg": r["weight_kg"],
+             "reps": r["reps"]}
+            for r in conn.execute(_WORKING_SETS, ("0000-01-01",))
+            if r["weight_kg"] and r["reps"] and r["primary_muscle"] not in calc.NOT_COUNTED]
+
+
+def measurements(conn: sqlite3.Connection) -> dict[str, list[dict]]:
+    """Hevy body measurements except weight (MacrosFirst is the truth for weight)."""
+    out: dict[str, list[dict]] = {}
+    for r in conn.execute("SELECT date, type, value FROM body_measurement "
+                          "WHERE type != 'weight_kg' ORDER BY date"):
+        out.setdefault(r["type"], []).append({"date": r["date"], "value": r["value"]})
+    return out

@@ -144,7 +144,20 @@ Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--po
 | TDEE by method | See below |
 | Hard sets per muscle | Last full week, against `volume_band` in `config.toml` |
 | Estimated 1RM | Best weekly e1RM for `[training.main_lifts]` |
+| Macros per week | Protein, carbs and fat as kcal, stacked, against the calorie target |
+| Protein per kg | Daily g/kg of trend weight, 7-day average and target |
+| Calories by weekday | Average intake per weekday over the last 8 weeks, against target |
+| Fiber and water | Weekly averages |
+| Logging consistency | Days per week with food logged, a weigh-in and a workout (16 weeks) |
+| Sessions per week | Workouts per week, with duration and sets on hover (26 weeks) |
+| Weekly tonnage | kg × reps over working sets (26 weeks) |
+| Hard sets heatmap | Sets per muscle per week for 12 weeks; out-of-band cells outlined |
+| Rep ranges | Working sets in 1-5, 6-10, 11-15 and 16+ reps (12 weeks) |
+| Recent PRs | New best e1RM per exercise in the last 8 weeks |
+| Body measurements | Hevy measurements other than weight, one small chart each |
 | Data sources | Last successful sync and last error per stream |
+
+The bodyweight chart has a 120 d / 1 y / All switch.
 
 ## TDEE estimates
 
