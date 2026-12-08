@@ -1,9 +1,9 @@
 # healthdash
 
 Personal health and training dashboard that runs locally. It combines Hevy (training),
-Health Connect (bodyweight and nutrition logged in MacrosFirst), Google Health (steps,
-activity, HR, sleep) and later the MacrosFirst API into one SQLite database, with a
-localhost web dashboard on top.
+the MacrosFirst API (nutrition, targets, bodyweight) and Google Health (steps, activity, HR,
+sleep) into one SQLite database, with a localhost web dashboard on top. Health Connect is
+optional (backup data only).
 
 ## Status
 
@@ -11,11 +11,11 @@ localhost web dashboard on top.
 |---|---|---|
 | M0 | Skeleton, config, DB and migrations, raw store, tests | done |
 | M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | done, verified on real data |
-| M2 | Health Connect export import, plus `POST /ingest/hc` for a future Android app | next |
+| M2 | MacrosFirst adapter (moved up from M6: personal API access granted) | built, awaiting real-data test |
+| M2b | Health Connect via the HC Webhook app (optional: backup steps, sleep, HR) | on hold |
 | M3 | Dashboard v1 with rule flags | |
 | M4 | Google Health OAuth adapter | |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
-| M6 | MacrosFirst API adapter (once access is granted) | |
 
 ## Source of truth per metric
 
@@ -25,8 +25,10 @@ per metric, and the `daily_metric_resolved` view only returns the winners.
 | Metric | Source |
 |---|---|
 | Workouts, sets, exercise templates, routines | Hevy |
-| `weight_kg` | Health Connect (logged in MacrosFirst) |
-| `kcal_in`, `protein_g`, `carbs_g`, `fat_g` | Health Connect (logged in MacrosFirst) |
+| `weight_kg` | MacrosFirst |
+| `kcal_in`, `protein_g`, `carbs_g`, `fat_g`, `fiber_g`, `water_ml` | MacrosFirst |
+| `kcal_target`, `protein_target_g`, `carbs_target_g`, `fat_target_g` | MacrosFirst (the day's goal) |
+| `expenditure_kcal` | MacrosFirst (its own TDEE estimate) |
 | `steps`, `active_kcal`, `resting_hr`, `sleep_min` | Google Health |
 
 To change one: `UPDATE metric_source SET source = 'macrosfirst' WHERE metric = 'kcal_in';`
@@ -92,6 +94,31 @@ comma separated. Use `exclude` as primary for exercises that should not count as
 triceps, forearms, quadriceps, hamstrings, calves, glutes, abductors, adductors, lats,
 upper_back, traps, lower_back, chest, cardio, neck, full_body, other. Rows left without a
 primary muscle are skipped. Run the export again at any time to edit existing overrides.
+
+## MacrosFirst
+
+Create a personal access token at https://app.macrosfirst.com/personal-access-tokens and put
+it in `.env` as `MACROSFIRST_API_KEY=...`.
+
+```powershell
+uv run hd sync macrosfirst          # first run walks back through all history
+uv run hd macrosfirst summary       # last 7 days, to compare with the app
+uv run hd sync macrosfirst --full   # re-read everything (safe to repeat)
+```
+
+| Data | Endpoint | Strategy |
+|---|---|---|
+| Intake, weight, water, the day's target | `GET /v1/days` (max 62 days a call) | No change feed and past days can change, so each sync re-reads the last 14 days up to today and replaces MacrosFirst's rows for exactly those dates |
+| Expenditure estimate | `GET /v1/summary/days` | Same window |
+| Nutritional plan (mode, goal, rate, weekly targets) | `GET /v1/nutritional-plan/` | Latest copy each sync |
+
+A day with no food logged comes back as zeros. It is stored without intake values, so it
+does not count as a day of eating nothing. The first sync walks back in 62-day windows until
+it finds two empty windows in a row (at most 5 years).
+
+The client is read-only on purpose. The API can also change goals and plans, and setting a
+plan's targets would switch an Autopilot plan to Manual. Spec:
+https://my.macrosfirst.com/openapi.json.
 
 ## Secrets
 

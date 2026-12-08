@@ -19,7 +19,8 @@ def test_raw_dedup_ignores_key_order(conn):
 
 def test_resolved_view_picks_source_of_truth(conn):
     rows = [
-        ("2026-12-01", "weight_kg", "health_connect", 90.1),
+        ("2026-12-01", "weight_kg", "macrosfirst", 90.1),
+        ("2026-12-01", "weight_kg", "health_connect", 90.3),
         ("2026-12-01", "weight_kg", "hevy", 89.0),
         ("2026-12-01", "steps", "health_connect", 12000),
         ("2026-12-01", "steps", "google_health", 11500),
@@ -29,7 +30,7 @@ def test_resolved_view_picks_source_of_truth(conn):
         "VALUES (?, ?, ?, ?, 'now')", rows)
     got = {r["metric"]: (r["source"], r["value"])
            for r in conn.execute("SELECT * FROM daily_metric_resolved")}
-    assert got == {"weight_kg": ("health_connect", 90.1), "steps": ("google_health", 11500)}
+    assert got == {"weight_kg": ("macrosfirst", 90.1), "steps": ("google_health", 11500)}
 
 
 def test_failed_sync_keeps_previous_cursor(conn):

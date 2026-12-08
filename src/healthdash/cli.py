@@ -13,8 +13,10 @@ from healthdash.logging_setup import setup_logging
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 sync_app = typer.Typer(no_args_is_help=True, help="Fetch data from a source.")
 hevy_app = typer.Typer(no_args_is_help=True, help="Inspect Hevy data.")
+mf_app = typer.Typer(no_args_is_help=True, help="Inspect MacrosFirst data.")
 app.add_typer(sync_app, name="sync")
 app.add_typer(hevy_app, name="hevy")
+app.add_typer(mf_app, name="macrosfirst")
 
 
 @app.callback()
@@ -37,6 +39,16 @@ def _hevy_client():
         typer.echo("HEVY_API_KEY is not set. Add it to .env (see .env.example).", err=True)
         raise typer.Exit(2)
     return HevyClient(key.get_secret_value())
+
+
+def _mf_client():
+    from healthdash.adapters.macrosfirst.client import MacrosFirstClient
+
+    key = get_secrets().macrosfirst_api_key
+    if key is None or not key.get_secret_value():
+        typer.echo("MACROSFIRST_API_KEY is not set. Add it to .env (see .env.example).", err=True)
+        raise typer.Exit(2)
+    return MacrosFirstClient(key.get_secret_value())
 
 
 @app.command("init-db")
@@ -143,6 +155,66 @@ def hevy_summary(
                    f"{'MATCH' if ok else 'MISMATCH'}")
         if not ok:
             raise typer.Exit(1)
+
+
+@sync_app.command("macrosfirst")
+def sync_macrosfirst(
+    full: bool = typer.Option(False, "--full", help="Re-read all history from MacrosFirst."),
+) -> None:
+    """Sync daily intake, targets, weight, expenditure and the nutritional plan."""
+    from healthdash.adapters.macrosfirst.sync import MacrosFirstAdapter
+
+    cfg, conn = _db()
+    with _mf_client() as client:
+        res = MacrosFirstAdapter(client, tz=cfg.timezone).sync(conn, full=full)
+        typer.echo(f"MacrosFirst: {res.upserted} daily values written, {res.raw_new} new raw "
+                   f"records, {client.requests_made} requests")
+    for n in res.notes:
+        typer.echo(f"  {n}")
+    for e in res.errors:
+        typer.echo(f"  ERROR {e}", err=True)
+    if res.errors:
+        raise typer.Exit(1)
+
+
+@mf_app.command("summary")
+def macrosfirst_summary(days: int = typer.Option(7, help="How many recent days to list.")
+                        ) -> None:
+    """Recent days as stored locally, to compare against the MacrosFirst app."""
+    _, conn = _db()
+    def agg(fn: str, metric: str):
+        return conn.execute(f"SELECT {fn} FROM daily_metric WHERE source = 'macrosfirst' "
+                            "AND metric = ?", (metric,)).fetchone()[0]
+
+    typer.echo(f"Days with food logged: {agg('COUNT(*)', 'kcal_in')}")
+    typer.echo(f"Days with a weigh-in:  {agg('COUNT(*)', 'weight_kg')}")
+    typer.echo(f"First / last logged:   {agg('MIN(date)', 'kcal_in') or '-'} / "
+               f"{agg('MAX(date)', 'kcal_in') or '-'}")
+    plan = conn.execute("SELECT * FROM nutrition_plan WHERE id = 1").fetchone()
+    if plan:
+        typer.echo(f"Plan: {plan['mode']}, goal {plan['weight_goal']}, "
+                   f"{plan['weekly_rate_pct']} %/wk, target weight {plan['target_weight_kg']} kg")
+
+    rows = conn.execute(
+        """SELECT date,
+             MAX(CASE WHEN metric='kcal_in' THEN value END) kcal,
+             MAX(CASE WHEN metric='protein_g' THEN value END) p,
+             MAX(CASE WHEN metric='carbs_g' THEN value END) c,
+             MAX(CASE WHEN metric='fat_g' THEN value END) f,
+             MAX(CASE WHEN metric='kcal_target' THEN value END) kt,
+             MAX(CASE WHEN metric='protein_target_g' THEN value END) pt,
+             MAX(CASE WHEN metric='weight_kg' THEN value END) w,
+             MAX(CASE WHEN metric='expenditure_kcal' THEN value END) e
+           FROM daily_metric WHERE source = 'macrosfirst'
+           GROUP BY date ORDER BY date DESC LIMIT ?""", (days,)).fetchall()
+    fmt = lambda v, d=0: "-" if v is None else f"{v:,.{d}f}"
+    typer.echo(f"\nLast {days} days (compare with the MacrosFirst app):")
+    typer.echo(f"  {'date':10}  {'kcal':>6} {'target':>6}  {'P':>4} {'C':>4} {'F':>4}  "
+               f"{'P target':>8}  {'weight':>6}  {'expend.':>7}")
+    for r in rows:
+        typer.echo(f"  {r['date']:10}  {fmt(r['kcal']):>6} {fmt(r['kt']):>6}  {fmt(r['p']):>4} "
+                   f"{fmt(r['c']):>4} {fmt(r['f']):>4}  {fmt(r['pt']):>8}  {fmt(r['w'], 1):>6}  "
+                   f"{fmt(r['e']):>7}")
 
 
 OVERRIDES_CSV = "muscle_overrides.csv"
