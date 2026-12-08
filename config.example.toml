@@ -23,8 +23,17 @@ kcal_per_kg = 7700
 # Fallbacks only: MacrosFirst provides each day's targets.
 calories_kcal = 2800
 protein_g = 180
-weekly_weight_rate_pct = [0.10, 0.25]   # target band, % bodyweight per week
+weekly_weight_rate_pct = [0.10, 0.25]   # used only when MacrosFirst has no plan
+weight_rate_tolerance_pct = 0.15        # band = plan rate +/- this, % bodyweight per week
 
 [training]
 secondary_muscle_weight = 0.5
 e1rm_max_reps = 10
+volume_band = [10, 20]   # hard sets per muscle per week
+tracked_muscles = ["chest", "lats", "upper_back", "shoulders", "biceps", "triceps",
+                   "quadriceps", "hamstrings", "glutes"]
+
+[training.main_lifts]    # lift -> Hevy exercise titles that count as it
+"Squat" = ["Squat (Barbell)"]
+"Bench press" = ["Bench Press (Barbell)"]
+"Deadlift" = ["Deadlift (Barbell)"]

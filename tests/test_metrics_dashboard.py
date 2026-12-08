@@ -1,0 +1,73 @@
+from datetime import date, timedelta
+
+from healthdash.adapters.hevy.sync import upsert_workout
+from healthdash.config import Config
+from healthdash.metrics import dashboard
+
+TODAY = date(2026, 12, 8)
+
+
+def seed(conn):
+    start = TODAY - timedelta(days=70)
+    rows = []
+    for i in range(71):
+        d = (start + timedelta(days=i)).isoformat()
+        rows += [(d, "kcal_in", "macrosfirst", 3000), (d, "protein_g", "macrosfirst", 170),
+                 (d, "kcal_target", "macrosfirst", 3220),
+                 (d, "protein_target_g", "macrosfirst", 180)]
+        if i % 2 == 0:
+            rows.append((d, "weight_kg", "macrosfirst", 88 + i * 0.02))
+        rows.append((d, "weight_kg", "hevy", 50))                  # never the truth
+    conn.executemany("INSERT INTO daily_metric VALUES (?, ?, ?, ?, 'x')", rows)
+    conn.execute("""INSERT INTO nutrition_plan VALUES (1, 'macrosfirst', 'manual', 'maintain',
+                    '2026-01-01', 88, 92, 0.0, NULL, '{}', 'x')""")
+    conn.executemany(
+        "INSERT INTO exercise_template (id, title, primary_muscle, secondary_muscles, "
+        "fetched_at) VALUES (?, ?, ?, ?, 'x')",
+        [("SQ", "Squat (Barbell)", "quadriceps", '["glutes"]'),
+         ("ST", "Stretching", "other", "[]")])
+    conn.execute("INSERT INTO muscle_map_override VALUES ('ST', 'exclude', '[]', NULL)")
+    for k in range(6):
+        wd = TODAY - timedelta(weeks=k, days=3)
+        upsert_workout(conn, {
+            "id": f"w{k}", "start_time": f"{wd}T17:00:00Z", "updated_at": f"{wd}T18:00:00Z",
+            "exercises": [
+                {"index": 0, "title": "Squat (Barbell)", "exercise_template_id": "SQ",
+                 "sets": [{"index": j, "type": "normal", "weight_kg": 140 + (5 - k) * 2,
+                           "reps": 5} for j in range(4)]
+                 + [{"index": 4, "type": "warmup", "weight_kg": 60, "reps": 10}]},
+                {"index": 1, "title": "Stretching", "exercise_template_id": "ST",
+                 "sets": [{"index": 0, "type": "normal", "duration_seconds": 300}]},
+            ]}, "Europe/Copenhagen")
+
+
+def test_build_dashboard_end_to_end(conn):
+    seed(conn)
+    out = dashboard.build(conn, Config(), TODAY)
+    k = out["kpi"]
+    assert k["kcal_7d"] == 3000 and k["kcal_target_7d"] == 3220 and k["logged_days_7d"] == 7
+    assert 88 < k["trend_kg"] < 90                         # Hevy's 50 kg never used
+    # Today's intake is left out as partial
+    assert out["daily"][-1]["date"] == "2026-12-08" and out["daily"][-1]["kcal_in"] is None
+    # Steady gain of 0.02 kg/day on 3000 kcal: slope TDEE a bit under 3000
+    w28 = next(w for w in out["tdee"]["windows"] if w["window_days"] == 28)
+    assert 2800 < w28["trend_slope"] < 3000 and w28["quality"] == "good"
+    assert k["tdee"] == w28["trend_slope"]
+    assert out["tdee"]["formula"] is None and "profile" in out["tdee"]["formula_note"]
+    # maintain plan with rate 0 -> band +/- 0.15
+    assert out["weight_band"] == {"pct": [-0.15, 0.15], "source": "MacrosFirst plan"}
+    # volume: 4 working squat sets -> quads 4, glutes 2; stretching and warm-up excluded
+    lw = out["volume"]["by_week"][out["volume"]["last_complete_week"]]
+    assert lw == {"quadriceps": 4, "glutes": 2}
+    assert len(out["e1rm"]["Squat"]) == 6 and out["e1rm_unmatched"] == ["Bench press",
+                                                                       "Deadlift"]
+    statuses = {f["rule"]: f["status"] for f in out["flags"]}
+    assert statuses["Protein"] == "warn"               # 170 < 180 on all 7 days
+    assert statuses["Calories"] == "ok"                # 3000 vs 3220 = -7%
+    assert statuses["Strength progress"] == "ok"
+
+
+def test_build_on_empty_db(conn):
+    out = dashboard.build(conn, Config(), TODAY)
+    assert out["daily"] == [] and out["kpi"]["trend_kg"] is None
+    assert all(f["status"] in ("none", "ok", "warn") for f in out["flags"])

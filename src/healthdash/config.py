@@ -36,6 +36,8 @@ class Targets(BaseModel):
     calories_kcal: float = 2800
     protein_g: float = 180
     weekly_weight_rate_pct: tuple[float, float] = (0.10, 0.25)
+    # Band around the MacrosFirst plan's weekly rate, in % bodyweight per week.
+    weight_rate_tolerance_pct: float = 0.15
 
 
 class Profile(BaseModel):
@@ -54,6 +56,16 @@ class Tdee(BaseModel):
 class Training(BaseModel):
     secondary_muscle_weight: float = 0.5
     e1rm_max_reps: int = 10
+    volume_band: tuple[float, float] = (10, 20)
+    # Muscles the volume rule checks (Hevy names). Others are shown but never flagged.
+    tracked_muscles: list[str] = ["chest", "lats", "upper_back", "shoulders", "biceps",
+                                  "triceps", "quadriceps", "hamstrings", "glutes"]
+    # Lift name -> Hevy exercise titles that count as that lift.
+    main_lifts: dict[str, list[str]] = {
+        "Squat": ["Squat (Barbell)"],
+        "Bench press": ["Bench Press (Barbell)"],
+        "Deadlift": ["Deadlift (Barbell)"],
+    }
 
 
 class Config(BaseModel):
