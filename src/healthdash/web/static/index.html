@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Health &amp; training</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<main class="hd" id="top">
+  <header class="hd-head">
+    <div>
+      <h1 class="hd-title">Health &amp; training</h1>
+      <p class="hd-take" id="takeaway">Loading…</p>
+    </div>
+    <div class="hd-sync">
+      <button type="button" id="sync-btn" class="hd-btn">Sync now</button>
+      <div class="hd-sync-status" id="sync-status"></div>
+    </div>
+  </header>
+
+  <section class="hd-tiles" id="kpis" aria-label="Headline figures">
+    <div class="hd-tile"><div class="hd-tl">Trend weight</div>
+      <div class="hd-tv"><span id="k-trend">—</span><span class="hd-unit"> kg</span></div>
+      <div class="hd-ts" id="k-trend-s">—</div></div>
+    <div class="hd-tile"><div class="hd-tl">Weight change, last full week</div>
+      <div class="hd-tv"><span id="k-rate">—</span><span class="hd-unit"> %/wk</span></div>
+      <div class="hd-ts" id="k-rate-s">—</div></div>
+    <div class="hd-tile"><div class="hd-tl">Calories, last 7 days avg</div>
+      <div class="hd-tv"><span id="k-kcal">—</span><span class="hd-unit"> kcal</span></div>
+      <div class="hd-ts" id="k-kcal-s">—</div></div>
+    <div class="hd-tile"><div class="hd-tl">Protein, last 7 days avg</div>
+      <div class="hd-tv"><span id="k-prot">—</span><span class="hd-unit"> g</span></div>
+      <div class="hd-ts" id="k-prot-s">—</div></div>
+    <div class="hd-tile"><div class="hd-tl">Estimated TDEE</div>
+      <div class="hd-tv"><span id="k-tdee">—</span><span class="hd-unit"> kcal</span></div>
+      <div class="hd-ts" id="k-tdee-s">—</div></div>
+  </section>
+
+  <section class="hd-card" id="flags">
+    <h2>Rule flags</h2>
+    <p class="hd-sub">Fixed rules on complete days (today is left out). A flag is a prompt to look, not advice.</p>
+    <div class="hd-table-wrap"><table class="hd-table">
+      <thead><tr><th>Rule</th><th>Status</th><th>Detail</th></tr></thead>
+      <tbody id="flags-body"></tbody>
+    </table></div>
+  </section>
+
+  <section class="hd-charts" aria-label="Nutrition and bodyweight">
+    <div class="hd-card"><h2>Bodyweight</h2>
+      <p class="hd-sub">Daily weigh-ins from MacrosFirst and the smoothed trend, last 120 days</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-sw-dot hd-c-muted"></i>Weigh-in</span><span><i class="hd-sw hd-c1"></i>Trend</span></div>
+      <div class="hd-chart" id="chart-weight"></div></div>
+    <div class="hd-card"><h2>Calories in vs estimated TDEE</h2>
+      <p class="hd-sub">Weekly averages over logged days. TDEE: trend slope, 28 days</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Avg intake</span><span><i class="hd-sw hd-c2"></i>Estimated TDEE</span><span><i class="hd-sw hd-sw-ref"></i>Target (MacrosFirst)</span></div>
+      <div class="hd-chart" id="chart-intake"></div></div>
+    <div class="hd-card"><h2>Weekly weight change</h2>
+      <p class="hd-sub">Change in trend weight per week, % of bodyweight. Band: <span id="band-src">—</span></p>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>Change</span><span><i class="hd-sw hd-sw-band"></i>Target band</span></div>
+      <div class="hd-chart" id="chart-rate"></div></div>
+    <div class="hd-card" id="tdee"><h2>TDEE by method</h2>
+      <p class="hd-sub">kcal/day. Data methods use complete days only; unlogged days count as unknown, not zero.</p>
+      <div class="hd-table-wrap"><table class="hd-table hd-num" id="tdee-table"></table></div>
+      <p class="hd-sub hd-note" id="tdee-note"></p></div>
+  </section>
+
+  <section class="hd-charts" aria-label="Training">
+    <div class="hd-card"><h2>Hard sets per muscle</h2>
+      <p class="hd-sub">Week of <span id="vol-week">—</span>. Primary muscle 1 set, secondary 0.5. Warm-ups excluded.</p>
+      <div class="hd-legend"><span><i class="hd-sw hd-c1"></i>In band</span><span><i class="hd-sw hd-c-crit"></i>Outside band</span><span><i class="hd-sw hd-sw-band"></i>Target band</span></div>
+      <div class="hd-chart" id="chart-volume"></div></div>
+    <div class="hd-card"><h2>Estimated 1RM, main lifts</h2>
+      <p class="hd-sub">Best e1RM per week (Epley, sets of 10 reps or fewer), last 26 weeks</p>
+      <div class="hd-legend" id="e1rm-legend"></div>
+      <div class="hd-chart" id="chart-e1rm"></div>
+      <p class="hd-sub hd-note" id="e1rm-note"></p></div>
+  </section>
+
+  <details class="hd-notes">
+    <summary>How the numbers are worked out</summary>
+    <dl>
+      <dt>Trend weight</dt><dd>Exponential moving average of daily weigh-ins (alpha 0.1). Days without a weigh-in carry the trend forward.</dd>
+      <dt>TDEE, trend slope (primary)</dt><dd>Average intake over logged days minus the slope of a straight line through the trend weight, converted at 7,700 kcal per kg.</dd>
+      <dt>TDEE, endpoints</dt><dd>Average intake minus (trend at the end minus trend at the start) divided by the days in between, at 7,700 kcal per kg.</dd>
+      <dt>TDEE, formula</dt><dd>Mifflin-St Jeor resting energy times the activity factor from config.toml, using the current trend weight.</dd>
+      <dt>Data quality</dt><dd>Good: food logged on at least 80% of days and at least one weigh-in per week. Low: less than that. None: too little to estimate.</dd>
+      <dt>Weight change band</dt><dd>The MacrosFirst plan's weekly rate ± the tolerance in config.toml.</dd>
+      <dt>Hard sets</dt><dd>Working sets from Hevy, warm-ups excluded. Exercises set to "exclude" (e.g. stretching) do not count.</dd>
+    </dl>
+  </details>
+
+  <section class="hd-card" id="sync">
+    <h2>Data sources</h2>
+    <div class="hd-table-wrap"><table class="hd-table"><thead><tr><th>Stream</th><th>Last successful sync</th><th>Last error</th></tr></thead>
+      <tbody id="sync-body"></tbody></table></div>
+  </section>
+</main>
+<script src="/static/vendor/d3.v7.9.0.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -13,7 +13,7 @@ optional (backup data only).
 | M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | done, verified on real data |
 | M2 | MacrosFirst adapter (moved up from M6: personal API access granted) | done, verified on real data |
 | M2b | Health Connect via the HC Webhook app (optional: backup steps, sleep, HR) | on hold |
-| M3 | Dashboard v1 with rule flags, multi-method TDEE | next |
+| M3 | Dashboard v1 with rule flags, multi-method TDEE | done |
 | M4 | Google Health OAuth adapter | |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
@@ -120,7 +120,33 @@ The client is read-only on purpose. The API can also change goals and plans, and
 plan's targets would switch an Autopilot plan to Manual. Spec:
 https://my.macrosfirst.com/openapi.json.
 
-## TDEE estimates (M3)
+## Dashboard (M3)
+
+```powershell
+uv run hd serve
+```
+
+Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--port 8766`,
+`--no-browser`.
+
+* Listens on 127.0.0.1 only, so nothing outside your PC can reach it. Requests with any
+  other Host header are refused (protects against DNS rebinding).
+* **Sync now** runs every source that has a key in `.env`. Only one sync runs at a time.
+* d3 is stored in the repo (`web/static/vendor`), so the page works offline.
+* The page reads only from the local database; it never calls Hevy or MacrosFirst itself.
+
+| Panel | Shows |
+|---|---|
+| Rule flags | Calories, protein, weight rate, strength progress, weekly volume; complete days only |
+| Bodyweight | Daily weigh-ins and the smoothed trend, last 120 days |
+| Calories vs TDEE | Weekly average intake against the primary TDEE estimate and the MacrosFirst target |
+| Weekly weight change | Trend change per week as % of bodyweight, with the target band |
+| TDEE by method | See below |
+| Hard sets per muscle | Last full week, against `volume_band` in `config.toml` |
+| Estimated 1RM | Best weekly e1RM for `[training.main_lifts]` |
+| Data sources | Last successful sync and last error per stream |
+
+## TDEE estimates
 
 Shown side by side for 14, 28 and 56-day windows, each with how many logged days and
 weigh-ins it rests on. Today is left out (still being logged).
@@ -149,6 +175,8 @@ src/healthdash/
   cli.py               `hd` command
   db/                  connection, migrations (PRAGMA user_version), raw payload store
   adapters/            one package per source (base.py defines the contract)
+  metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py)
+  web/                 FastAPI app and the static page
 tests/                 pytest; fixtures are synthetic or anonymised, never real exports
 ```
 
