@@ -38,6 +38,19 @@ class Targets(BaseModel):
     weekly_weight_rate_pct: tuple[float, float] = (0.10, 0.25)
 
 
+class Profile(BaseModel):
+    height_cm: float = 0
+    birth_date: str = ""
+    sex: str = ""
+    activity_factor: float = 1.55
+
+
+class Tdee(BaseModel):
+    windows_days: list[int] = [14, 28, 56]
+    primary_method: str = "trend_slope"
+    kcal_per_kg: float = 7700
+
+
 class Training(BaseModel):
     secondary_muscle_weight: float = 0.5
     e1rm_max_reps: int = 10
@@ -46,6 +59,8 @@ class Training(BaseModel):
 class Config(BaseModel):
     timezone: str = "Europe/Copenhagen"
     paths: Paths = Field(default_factory=Paths)
+    profile: Profile = Field(default_factory=Profile)
+    tdee: Tdee = Field(default_factory=Tdee)
     targets: Targets = Field(default_factory=Targets)
     training: Training = Field(default_factory=Training)
 

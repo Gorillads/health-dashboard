@@ -6,8 +6,21 @@ timezone = "Europe/Copenhagen"   # used to assign workouts and measurements to a
 data_dir = "data"            # SQLite DB, OAuth tokens, imported files
 backup_dir = ""              # e.g. "C:/Users/you/OneDrive/healthdash-backups"; empty = disabled
 
+[profile]
+# Only used for the formula TDEE estimate (Mifflin-St Jeor BMR x activity factor).
+# Stays on your PC: config.toml is git-ignored.
+height_cm = 0          # e.g. 185
+birth_date = ""        # e.g. "1990-05-31"
+sex = ""               # "male" or "female" (the formula has only these two variants)
+activity_factor = 1.55 # 1.2 sedentary, 1.375 light, 1.55 moderate, 1.725 very active
+
+[tdee]
+windows_days = [14, 28, 56]
+primary_method = "trend_slope"   # trend_slope | endpoints | formula | wearable
+kcal_per_kg = 7700
+
 [targets]
-# Used until the MacrosFirst API provides daily targets.
+# Fallbacks only: MacrosFirst provides each day's targets.
 calories_kcal = 2800
 protein_g = 180
 weekly_weight_rate_pct = [0.10, 0.25]   # target band, % bodyweight per week

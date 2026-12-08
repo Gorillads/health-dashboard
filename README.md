@@ -11,9 +11,9 @@ optional (backup data only).
 |---|---|---|
 | M0 | Skeleton, config, DB and migrations, raw store, tests | done |
 | M1 | Hevy adapter (workouts change feed, routines, templates, measurements) | done, verified on real data |
-| M2 | MacrosFirst adapter (moved up from M6: personal API access granted) | built, awaiting real-data test |
+| M2 | MacrosFirst adapter (moved up from M6: personal API access granted) | done, verified on real data |
 | M2b | Health Connect via the HC Webhook app (optional: backup steps, sleep, HR) | on hold |
-| M3 | Dashboard v1 with rule flags | |
+| M3 | Dashboard v1 with rule flags, multi-method TDEE | next |
 | M4 | Google Health OAuth adapter | |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
@@ -119,6 +119,19 @@ it finds two empty windows in a row (at most 5 years).
 The client is read-only on purpose. The API can also change goals and plans, and setting a
 plan's targets would switch an Autopilot plan to Manual. Spec:
 https://my.macrosfirst.com/openapi.json.
+
+## TDEE estimates (M3)
+
+Shown side by side for 14, 28 and 56-day windows, each with how many logged days and
+weigh-ins it rests on. Today is left out (still being logged).
+
+| Method | How | Needs |
+|---|---|---|
+| Trend slope (**primary**, used by the rules) | Average intake minus the slope of a line fitted through trend weight, times 7,700 kcal/kg | Logs and weigh-ins |
+| Endpoints | Average intake minus (trend at end minus trend at start) x 7,700 / days | Logs and weigh-ins |
+| Formula | Mifflin-St Jeor BMR x activity factor | `[profile]` in `config.toml` |
+| Wearable | Total calories burned from Google Health | M4 |
+| MacrosFirst | The app's own estimate, when it gives one (not on a Manual plan) | MacrosFirst |
 
 ## Secrets
 
