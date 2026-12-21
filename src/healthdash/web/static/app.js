@@ -93,7 +93,7 @@
   }
   function weekAxis(x, weeks, W, m) {
     const every = Math.ceil(weeks.length / Math.max(2, Math.floor((W - m.l - m.r) / 64)));
-    return d3.axisBottom(x).tickValues(weeks.filter((w, i) => i % every === 0)).tickFormat((s) => fDate(parse(s)));
+    return d3.axisBottom(x).tickValues(weeks.filter((w, i) => i % every === 0)).tickFormat((s) => fTick(parse(s)));
   }
   function empty(el, msg) {
     const p = document.createElement('p'); p.className = 'hd-empty'; p.textContent = msg; el.replaceChildren(p);
@@ -153,7 +153,7 @@
     const m = { l: textW(svg, yt.map(f1)) + 10, r: textW(svg, [endLab]) + 12, b: 24 };
     const x = d3.scaleUtc(d3.extent(rows, (r) => r.date), [m.l, W - m.r]);
     grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, f1, m.l);
-    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fDate), H - m.b);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fTick), H - m.b);
     svg.append('g').selectAll('circle').data(rows.filter((r) => r.w != null)).join('circle')
       .attr('cx', (r) => x(r.date)).attr('cy', (r) => y(r.w)).attr('r', rows.length > 400 ? 2 : 3)
       .style('fill', C.muted).style('stroke', 'var(--panel)').attr('stroke-width', 1);
@@ -271,7 +271,7 @@
     const m = { l: textW(svg, yt.map(fInt)) + 10, r: textW(svg, labs) + 12, b: 24 };
     const x = d3.scaleUtc(d3.extent(all, (r) => r.date), [m.l, W - m.r]);
     grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, fInt, m.l);
-    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fDate), H - m.b);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fTick), H - m.b);
     const line = d3.line().x((r) => x(r.date)).y((r) => y(r.v));
     series.forEach((s) => {
       svg.append('path').datum(s.pts).attr('fill', 'none').style('stroke', s.c).attr('stroke-width', 2).attr('d', line);
@@ -357,7 +357,7 @@
     const yt = y.ticks(5), m = { l: textW(svg, yt.map(f1)) + 10, r: 8, b: 24 };
     const x = d3.scaleUtc(d3.extent(days, (r) => r.date), [m.l, W - m.r]);
     grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, f1, m.l);
-    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fDate), H - m.b);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fTick), H - m.b);
     svg.append('path').datum(days.filter((r) => r.t != null)).attr('class', 'hd-ref').attr('d', d3.line().x((r) => x(r.date)).y((r) => y(r.t)));
     svg.append('g').selectAll('circle').data(logged).join('circle').attr('cx', (r) => x(r.date)).attr('cy', (r) => y(r.v)).attr('r', 2.5).style('fill', C.muted);
     svg.append('path').datum(days).attr('fill', 'none').style('stroke', C.s1).attr('stroke-width', 2)
@@ -606,7 +606,7 @@
     const yt = y.ticks(4), m = { l: textW(svg, yt.map(f)) + 10, r: 8, b: 24 };
     const x = d3.scaleUtc(d3.extent(rows, (r) => r.date), [m.l, W - m.r]);
     grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, f, m.l);
-    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fDate), H - m.b);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l - m.r) / 90))).tickFormat(fTick), H - m.b);
     svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (r) => x(r.date)).attr('cy', (r) => y(r.v)).attr('r', 2.5).style('fill', C.muted);
     svg.append('path').datum(rows).attr('fill', 'none').style('stroke', C.s1).attr('stroke-width', 2)
       .attr('d', d3.line().defined((r) => r.avg != null).x((r) => x(r.date)).y((r) => y(r.avg)));
@@ -1026,6 +1026,67 @@
     } catch { /* server stopped; the next load shows it */ }
   }, 60000);
 
+  // ---- zoom: every time chart can show more history than the period ----------------------
+  // − shows more (6 months, 1 year, 2 years, all data), + goes back toward the period. The
+  // wider range is fetched as its own /api/dashboard payload and cached until the next load.
+  // Date ticks gain the year when a chart spans most of a year or more.
+  let TICKY = false;
+  const fTickY = d3.utcFormat("%b '%y"), fTick = (d) => (TICKY ? fTickY(d) : fDate(d));
+  const longRange = (a, b) => { TICKY = d3.utcDay.count(a, b) > 300; };
+  const ZLV = [['6m', 182, '6 months'], ['12m', 365, '1 year'], ['2y', 730, '2 years']];
+  const ZC = new Map();
+  function zLevels(D) {
+    const P = D.period, pe = parse(P.end), cs = parse(P.chart_start), first = P.first_date ? parse(P.first_date) : cs;
+    const span = d3.utcDay.count(cs, pe) + 1, out = [['period', null, 'Period']];
+    ZLV.forEach(([k, n, l]) => { if (n > span * 1.2 && d3.utcDay.offset(pe, -(n - 1)) > first) out.push([k, fIso(d3.utcDay.offset(pe, -(n - 1))), l]); });
+    if (first < cs) out.push(['all', fIso(first), `All, since ${d3.utcFormat('%b %Y')(first)}`]);
+    return out;
+  }
+  // The start date for chart `id` (ISO), or null for the period. Draws the − / + bar.
+  function zStart(id, redraw) {
+    const box = $(id); if (!box || !DATA) return null;
+    const lv = zLevels(DATA);
+    let i = lv.findIndex(([k]) => k === store.get('zoom.' + id, 'period'));
+    if (i < 0) i = 0;
+    let bar = box.previousElementSibling;
+    if (!bar || !bar.classList.contains('hd-zoom')) { bar = el('div', 'hd-zoom'); box.before(bar); }
+    bar.hidden = lv.length < 2;
+    const set = (j) => { store.set('zoom.' + id, lv[j][0]); redraw(); };
+    const out = el('button', null, '−'), inn = el('button', null, '+');
+    out.type = inn.type = 'button';
+    out.title = 'Show more history'; inn.title = 'Show less history';
+    out.setAttribute('aria-label', `Show more history in this chart`); inn.setAttribute('aria-label', 'Show less history in this chart');
+    out.disabled = i >= lv.length - 1; inn.disabled = i === 0;
+    out.addEventListener('click', () => set(i + 1)); inn.addEventListener('click', () => set(i - 1));
+    const lab = el('span', 'hd-zoom-l', lv[i][2]);
+    bar.replaceChildren(lab, out, inn);
+    return lv[i][1];
+  }
+  // The dashboard payload for chart `id`: DATA, or the zoomed range (null while it loads).
+  function zData(id, redraw) {
+    const a = zStart(id, redraw); if (!a) return DATA;
+    const k = `${a}|${DATA.period.end}`, c = ZC.get(k);
+    if (c && !(c instanceof Promise)) return c;
+    if (!c) {
+      ZC.set(k, fetch(`/api/dashboard?period=custom&start=${a}&end=${DATA.period.end}&cmp=none`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((body) => { ZC.set(k, body); redraw(); })
+        .catch((e) => { ZC.delete(k); console.error('zoom', e); }));
+    }
+    return null;
+  }
+  const NOZOOM = new Set(['chart-volume']);   // one week only: nothing to zoom
+  function runChart(id, fn) {
+    const box = $(id); if (!box) return;
+    const D = NOZOOM.has(id) ? DATA : zData(id, () => runChart(id, fn));
+    if (!D) return empty(box, 'Loading more history…');
+    longRange(parse(D.period.chart_start), parse(D.period.end));
+    try { fn(box, D); } catch (e) { console.error(id, e); empty(box, 'This chart could not be drawn.'); }
+    TICKY = false;
+    const card = box.closest('.hd-card'), cs = parse(D.period.chart_start), pe = parse(D.period.end);
+    if (card) card.querySelectorAll('.hd-range').forEach((r) => { r.textContent = `${(cs.getUTCFullYear() === pe.getUTCFullYear() ? fDate : fDateLong)(cs)} to ${fDateLong(pe)}`; });
+  }
+
   // ---- tabs and drawing ----------------------------------------------------------------
   const TAB_CHARTS = {
     nutrition: [['chart-intake', drawIntake], ['chart-macros', drawMacros], ['chart-protkg', drawProtKg],
@@ -1040,8 +1101,7 @@
     if (!DATA) return;
     if (S.tab === 'overview') {
       safe('tiles', () => drawTiles(DATA)); safe('goals', () => drawGoals(DATA));
-      const el = $('chart-timeline');
-      try { drawTimeline(el, DATA); } catch (e) { console.error('timeline', e); empty(el, 'This chart could not be drawn.'); }
+      runChart('chart-timeline', drawTimeline);
       loadCorr();
     }
     if (S.tab === 'nutrition') safe('tdee', () => drawTdeeTable(DATA));
@@ -1053,10 +1113,7 @@
     if (S.tab === 'recap') loadRecap();
     if (S.tab === 'strength') loadStrength();
     if (S.tab === 'training') safe('prs', () => drawPrs(DATA));
-    (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => {
-      const el = $(id);
-      try { fn(el, DATA); } catch (e) { console.error(id, e); empty(el, 'This chart could not be drawn.'); }
-    });
+    (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => runChart(id, fn));
   }
   function drawAll() {
     if (!DATA) return;
@@ -1103,7 +1160,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
       if (my !== seq) return;          // a newer request is on its way
-      DATA = body; drawAll();
+      DATA = body; ZC.clear(); drawAll();
     } catch (e) {
       if (S.period !== '12w' && /period|custom|week|year/.test(e.message)) { S.period = '12w'; store.set('period', '12w'); return load(); }
       $('finding').textContent = 'Could not load data';
@@ -1368,7 +1425,9 @@
     return k === 'ton' ? tot / 1000 : tot;
   }
   function drawMT() {
-    const D = DATA, P = D.period, box = $('mt');
+    const D = zData('mt', () => safe('mt', drawMT)); if (!D) return empty($('mt'), 'Loading more history…');
+    const P = D.period, box = $('mt');
+    longRange(parse(P.start), parse(P.end));
     picks($('mt-pick'), MT.map((m) => [m.k, m.l]), MTsel, 4, () => { store.set('mt', MTsel.join(',')); drawMT(); });
     segs($('mt-mode'), [['one', 'One chart'], ['own', 'Own scales']], MTmode, (k) => { MTmode = k; store.set('mtmode', k); drawMT(); });
     const pe = parse(P.end), span = d3.utcDay.count(parse(P.start), pe) + 1;
@@ -1388,7 +1447,7 @@
       const norm = (s, v) => { const [lo, hi] = ext[s.k]; return v == null ? null : hi > lo ? (v - lo) / (hi - lo) : 0.5; };
       lines(box, sel.map((s, j) => ({ name: s.l, color: SER4[j], s, pts: rows.map((r) => ({ x: r.x, v: norm(s, r[s.k]), raw: r[s.k] })) })), {
         label: `${sel.map((s) => s.l).join(', ')} over time, each on its own range`, H: 300, dots: false, ticks: [0, 0.5, 1],
-        f: (v) => ({ 0: 'Lowest', 0.5: 'Middle', 1: 'Highest' }[v] ?? ''), xf: (v) => fDate(new Date(v)),
+        f: (v) => ({ 0: 'Lowest', 0.5: 'Middle', 1: 'Highest' }[v] ?? ''), xf: (v) => fTick(new Date(v)),
         tipTitle: tipT, tipF: (v, se, p) => `${se.s.f(p.raw)} ${se.s.u}`,
       });
     } else {
@@ -1397,7 +1456,7 @@
         const sub = el('div', 'hd-subchart'); sub.appendChild(el('div', 'hd-subchart-h', `${s.l}, ${s.u}`));
         const c = el('div', 'hd-chart hd-chart-auto'); sub.appendChild(c); box.appendChild(sub);
         lines(c, [{ name: s.l, color: SER4[j], pts: rows.map((r) => ({ x: r.x, v: r[s.k] })) }], {
-          label: `${s.l} over time`, H: 130, dots: false, f: s.f, xf: (v) => fDate(new Date(v)), tipTitle: tipT, tipF: (v) => `${s.f(v)} ${s.u}`,
+          label: `${s.l} over time`, H: 130, dots: false, f: s.f, xf: (v) => fTick(new Date(v)), tipTitle: tipT, tipF: (v) => `${s.f(v)} ${s.u}`,
         });
       });
     }
@@ -1438,8 +1497,9 @@
     const dl = $('ex-all'); dl.replaceChildren(...titles.map((t) => { const o = el('option'); o.value = t; return o; }));
     segs($('ex-mode'), Object.entries(EXM).map(([k, v]) => [k, v[0]]), EXm, (k) => { EXm = k; store.set('exm', k); drawExCmp(); });
     const det = await exDetail(EXsel);
-    const D = DATA, P = D.period, pe = parse(P.end), ps = parse(P.start);
-    const a = d3.utcDay.count(ps, pe) < 55 ? parse(P.chart_start) : ps, wk = mondays(a, pe).map((d) => +d);
+    const D = DATA, P = D.period, pe = parse(P.end), ps = parse(P.start), za = zStart('exc', () => safeAsync('excmp', drawExCmp));
+    const a = za ? parse(za) : d3.utcDay.count(ps, pe) < 55 ? parse(P.chart_start) : ps, wk = mondays(a, pe).map((d) => +d);
+    longRange(a, pe);
     const [lab, unit, f] = EXM[EXm];
     const series = EXsel.map((t, j) => {
       const byW = d3.group(det[j].sessions.filter((s) => s.date >= fIso(a) && s.date <= P.end), (s) => wkOf(s.date));
@@ -1449,9 +1509,9 @@
         return { x: w, v: ss.length || EXm === 'vol' || EXm === 'sets' ? v : null };
       }) };
     });
-    $('ex-sub').textContent = `${lab}${unit ? ', ' + unit : ''}, per week.${a < ps ? ' The period is short, so this shows the last 12 weeks.' : ''}${EXm === 'e1' ? ` e1RM uses sets of ${cat.e1rm_max_reps} reps or fewer, so high-rep exercises can have gaps.` : ''} Click a name for its full history.`;
+    $('ex-sub').textContent = `${lab}${unit ? ', ' + unit : ''}, per week.${a < ps && !za ? ' The period is short, so this shows the last 12 weeks.' : ''}${EXm === 'e1' ? ` e1RM uses sets of ${cat.e1rm_max_reps} reps or fewer, so high-rep exercises can have gaps.` : ''} Click a name for its full history.`;
     legend($('ex-leg'), EXsel.map((t, j) => [SER4[j], exLink(t)]));
-    lines($('exc'), series, { label: `${lab} per week for ${EXsel.join(', ')}`, f, xf: (v) => fDate(new Date(v)), zero: EXm === 'vol' || EXm === 'sets',
+    lines($('exc'), series, { label: `${lab} per week for ${EXsel.join(', ')}`, f, xf: (v) => fTick(new Date(v)), zero: EXm === 'vol' || EXm === 'sets',
       tipTitle: (v) => `Week of ${fDateLong(new Date(v))}`, tipF: (v) => `${f(v)} ${unit}`, none: 'None of these exercises were trained in this range' });
     const long = d3.utcDay.count(ps, pe) > 40, s4 = fIso(d3.utcDay.offset(ps, 27)), e4 = fIso(d3.utcDay.offset(pe, -27));
     table($('ex-table'), ['Exercise', 'Sessions', 'Sets', 'Volume, t', 'Heaviest, kg', 'Best e1RM', 'e1RM change', 'Records'], EXsel.map((t, j) => {
@@ -1481,7 +1541,9 @@
     sel.replaceChildren(...cat.exercises.map((e) => { const o = el('option', null, `${e.title} · ${e.sessions} sessions`); o.value = e.title; return o; }));
     sel.value = EX;
     const [x] = await exDetail([EX]);
-    const D = DATA, P = D.period, ps = parse(P.start), pe = parse(P.end), a = parse(P.chart_start), tr = parse(D.today);
+    const za = zStart('x-chart', () => safeAsync('exercise', drawExercise));
+    const D = DATA, P = D.period, ps = parse(P.start), pe = parse(P.end), a = parse(za || P.chart_start), tr = parse(D.today);
+    longRange(a, pe);
     const all = x.sessions.filter((s) => s.date <= P.end), inP = all.filter((s) => s.date >= P.start), view = all.filter((s) => s.date >= fIso(a));
     const useE1 = view.filter((s) => s.e1rm != null).length >= Math.max(1, view.length / 2), k = useE1 ? 'e1rm' : 'top_kg', kl = useE1 ? 'e1RM' : 'heaviest set';
     const s4 = fIso(d3.utcDay.offset(ps, 27)), e4 = fIso(d3.utcDay.offset(pe, -27));
@@ -1503,7 +1565,7 @@
     // progress: grey dots per session, weekly best line, records in orange, goal line
     const goal = useE1 && x.goal_kg ? x.goal_kg : null;
     $('x-ch').textContent = `${useE1 ? 'Estimated 1RM' : 'Heaviest set'} per session`;
-    $('x-chsub').textContent = `Grey dots are sessions, the line is the best of each week, orange marks a record. ${fDate(a)} to ${fDateLong(pe)}.${goal ? ` Dashed line: your ${x.lift} goal of ${fInt(goal)} kg.` : ''}`;
+    $('x-chsub').textContent = `Grey dots are sessions, the line is the best of each week, orange marks a record. ${fDateLong(a)} to ${fDateLong(pe)}.${goal ? ` Dashed line: your ${x.lift} goal of ${fInt(goal)} kg.` : ''}`;
     const byW = d3.group(view, (s) => wkOf(s.date));
     const wkLine = mondays(a, pe).map((d) => ({ x: +d + 3 * DAY, v: bestOf(byW.get(+d) || [], k) })).filter((p) => p.v != null);
     const dots = view.filter((s) => s[k] != null).map((s) => ({ x: +parse(s.date), v: s[k], s }));
@@ -1511,7 +1573,7 @@
     if (!dots.length) empty(box, 'No sessions of this exercise in this range');
     else {
       const r = lines(box, [{ name: 'Best of the week', color: C.s1, pts: wkLine }], {
-        label: `${EX} ${kl} per session`, f: fInt, xf: (v) => fDate(new Date(v)), H: 280, dots: false, xDomain: [+a, +pe + DAY / 2],
+        label: `${EX} ${kl} per session`, f: fInt, xf: (v) => fTick(new Date(v)), H: 280, dots: false, xDomain: [+a, +pe + DAY / 2],
         refs: goal ? [{ v: goal, label: `Goal ${fInt(goal)} kg` }] : [],
         marks: useE1 ? prs.filter((p) => p.date >= fIso(a)).map((p) => ({ x: +parse(p.date), v: p.e1rm })) : [],
         tipTitle: (v) => `Week of ${fDateLong(d3.utcMonday.floor(new Date(v)))}`, tipF: (v) => `${f1(v)} kg`,
@@ -1530,7 +1592,7 @@
     if (xb.bandwidth() > 28) xb.paddingInner(1 - 28 / xb.step());
     grid(svg2, y2, yt2, m2.l, W2 - m2.r); yAxis(svg2, y2, yt2, fInt, m2.l);
     const every = Math.ceil(wk2.length / Math.max(2, Math.floor((W2 - m2.l) / 64)));
-    xAxis(svg2, d3.axisBottom(xb).tickValues(wk2.filter((w, i) => i % every === 0).map((w) => w.x)).tickFormat((v) => fDate(new Date(v))), H2 - m2.b);
+    xAxis(svg2, d3.axisBottom(xb).tickValues(wk2.filter((w, i) => i % every === 0).map((w) => w.x)).tickFormat((v) => fTick(new Date(v))), H2 - m2.b);
     svg2.append('g').selectAll('path').data(wk2.filter((w) => w.v)).join('path').attr('d', (w) => vbar(xb(w.x), xb.bandwidth(), y2(0), y2(w.v))).style('fill', C.s1)
       .append('title').text((w) => `Week of ${fDateLong(new Date(w.x))}: ${w.v} sets`);
     // records and recent sessions

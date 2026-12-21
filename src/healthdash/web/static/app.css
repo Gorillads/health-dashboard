@@ -318,3 +318,10 @@ rect.hd-hm-c.nt { fill: transparent; stroke: var(--axis); stroke-width: 1.5; }
   .hd-st-grp .hd-hrow { grid-template-columns: 1fr auto; }
   .hd-st-grp .hd-hrow > .hd-exlink { grid-column: 1 / -1; justify-self: start; }
 }
+
+/* Zoom bar above each time chart: − more history, + less */
+.hd-zoom { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin: -2px 0 4px; }
+.hd-zoom-l { font-size: 13px; color: var(--fg-muted); margin-right: 4px; font-variant-numeric: tabular-nums; }
+.hd-zoom button { width: 30px; height: 30px; border-radius: 8px; border: 1px solid var(--panel-2); background: var(--bg); color: var(--fg); font-size: 18px; line-height: 1; cursor: pointer; padding: 0; }
+.hd-zoom button:disabled { opacity: .35; cursor: default; }
+.hd-zoom button:focus-visible { outline: 2px solid var(--s1); outline-offset: 1px; }
