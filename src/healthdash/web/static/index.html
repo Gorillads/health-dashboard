@@ -28,7 +28,7 @@
     </div>
   </div>
   <nav class="hd-wrap hd-tabs" id="tabs" aria-label="Sections">
-    <button type="button" data-tab="overview">Overview</button><button type="button" data-tab="nutrition">Nutrition</button><button type="button" data-tab="body">Body</button><button type="button" data-tab="training">Training</button><button type="button" data-tab="recovery">Recovery</button><button type="button" data-tab="compare">Compare</button><button type="button" data-tab="recap">Recap</button><button type="button" data-tab="data">Data</button><button type="button" data-tab="settings">Settings</button>
+    <button type="button" data-tab="overview">Overview</button><button type="button" data-tab="nutrition">Nutrition</button><button type="button" data-tab="body">Body</button><button type="button" data-tab="training">Training</button><button type="button" data-tab="strength">Strength</button><button type="button" data-tab="recovery">Recovery</button><button type="button" data-tab="compare">Compare</button><button type="button" data-tab="recap">Recap</button><button type="button" data-tab="data">Data</button><button type="button" data-tab="settings">Settings</button>
   </nav>
 </header>
 
@@ -172,6 +172,35 @@
       <div class="hd-table-wrap"><table class="hd-table hd-num" id="pr-table"></table></div>
       <p class="hd-empty" id="pr-empty" hidden>No new PRs in the period</p></div>
     </div>
+  </section>
+
+  <section class="hd-view" data-view="strength" hidden>
+    <div class="hd-hero">
+      <h1 id="st-find">Strength…</h1>
+      <p>Your squat, bench press and deadlift against raw powerlifting competitors of your sex, age group and bodyweight, and your other exercises against your own main lifts. Each lift is your best estimated one-rep max (Epley) in the last 12 months. This tab does not follow the period at the top.</p>
+    </div>
+    <div class="hd-card hd-cmpctl">
+      <label>Compare with <select class="hd-select" id="st-sex"><option value="">Profile</option><option value="M">Men</option><option value="F">Women</option></select></label>
+      <label>Age group <select class="hd-select" id="st-age"></select></label>
+      <label>Bodyweight <input class="hd-in" id="st-bw" type="number" min="30" max="250" step="0.1" inputmode="decimal" placeholder="Weight trend"> kg</label>
+      <button type="button" class="hd-btn" id="st-reset">Back to my profile</button>
+      <span class="hd-st-prof" id="st-prof"></span>
+    </div>
+    <div class="hd-tiles hd-big" id="st-tiles"></div>
+    <div class="hd-two">
+      <div class="hd-card"><h2>Strength profile</h2>
+        <p class="hd-sub">Percentile per lift on a 0 to 100 scale. The dashed line at 50 is the typical lifter in your group.</p>
+        <div class="hd-chart hd-chart-auto" id="st-profile"></div></div>
+      <div class="hd-card"><div class="hd-card-head"><h2>Where you sit</h2><div class="hd-seg" id="st-dseg" role="group" aria-label="Lift"></div></div>
+        <p class="hd-sub" id="st-dsub"></p>
+        <div class="hd-chart" id="st-dist"></div></div>
+    </div>
+    <div class="hd-card"><h2>Percentile over time</h2>
+      <p class="hd-sub">Best estimated max of each month, compared at your bodyweight (weight trend) and age group in that month.</p>
+      <div class="hd-legend" id="st-hleg"></div><div class="hd-chart hd-chart-auto" id="st-hist"></div></div>
+    <div class="hd-card"><h2>All exercises balance</h2>
+      <p class="hd-sub" id="st-bsub"></p><div id="st-bal"></div></div>
+    <p class="hd-st-src" id="st-src"></p>
   </section>
 
   <section class="hd-view" data-view="recovery" hidden>

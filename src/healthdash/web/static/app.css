@@ -305,3 +305,16 @@ rect.hd-hm-c.nt { fill: transparent; stroke: var(--axis); stroke-width: 1.5; }
 
 /* ---- correlations ------------------------------------------------------------------- */
 .hd-anyctl { margin: 10px 0 6px; }
+
+/* Strength tab */
+.hd-st-prof { font-size: 14px; color: var(--fg-muted); }
+.hd-st-src { font-size: 13px; color: var(--fg-muted); max-width: 90ch; margin: 4px 0 0; }
+.hd-st-src a { color: inherit; }
+.hd-st-grp + .hd-st-grp { margin-top: 14px; }
+.hd-st-h { font-size: 15px; font-weight: 600; margin: 4px 0 2px; }
+.hd-hbar { position: relative; }
+.hd-st-100 { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); opacity: .5; }
+@media (max-width: 640px) {
+  .hd-st-grp .hd-hrow { grid-template-columns: 1fr auto; }
+  .hd-st-grp .hd-hrow > .hd-exlink { grid-column: 1 / -1; justify-self: start; }
+}

@@ -625,7 +625,7 @@
 
   // ---- period state ------------------------------------------------------------------
   // The period and comparison live in localStorage; the tab lives in the URL hash.
-  const TABS = ['overview', 'nutrition', 'body', 'training', 'recovery', 'compare', 'recap', 'data', 'settings'];
+  const TABS = ['overview', 'nutrition', 'body', 'training', 'strength', 'recovery', 'compare', 'recap', 'data', 'settings'];
   const PRESETS = [['week', 'This week'], ['4w', 'Last 4 weeks'], ['12w', 'Last 12 weeks'],
                    ['6m', 'Last 6 months'], ['12m', 'Last 12 months']];
   const store = {
@@ -1020,7 +1020,7 @@
       const r = await fetch('/api/status'); if (!r.ok) return;
       const st = await r.json();
       if (seenSync !== null && st.last_sync_at && st.last_sync_at !== seenSync) {
-        exForget(); CDATA = null; RDATA = null; KDATA = null; await load();
+        exForget(); CDATA = null; RDATA = null; KDATA = null; SDATA = null; await load();
       }
       seenSync = st.last_sync_at;
     } catch { /* server stopped; the next load shows it */ }
@@ -1051,6 +1051,7 @@
     }
     if (S.tab === 'training') safeAsync('exercise', drawExercise);
     if (S.tab === 'recap') loadRecap();
+    if (S.tab === 'strength') loadStrength();
     if (S.tab === 'training') safe('prs', () => drawPrs(DATA));
     (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => {
       const el = $(id);
@@ -1123,7 +1124,7 @@
     } catch (e) {
       st.textContent = `Sync failed: ${e.message}`;
     } finally {
-      exForget(); CDATA = null; RDATA = null; KDATA = null; seenSync = null;
+      exForget(); CDATA = null; RDATA = null; KDATA = null; SDATA = null; seenSync = null;
       await load(); btn.disabled = false;
     }
   });
@@ -1548,6 +1549,209 @@
     if (S.tab === 'training') safeAsync('exercise', drawExercise);
     if (S.tab === 'recap') loadRecap(); else location.hash = 'training';
   });
+
+  // ---- strength ----------------------------------------------------------------------------
+  // /api/strength: main lifts vs OpenPowerlifting raw lifters, month by month, and the balance
+  // of every other exercise against your own main lifts.
+  let SDATA = null, sseq = 0, SLIFT = store.get('stlift', 'squat');
+  const SOV = { sex: '', age: '', bw: '' };            // what-if overrides, this visit only
+  const LIFTC = { squat: C.s1, bench: C.s2, deadlift: C.s3 };
+  const SEXN = { M: 'men', F: 'women' };
+  const REFN = { bench: ['Push', 'bench press'], squat: ['Legs', 'squat'], deadlift: ['Pull and hinge', 'deadlift'] };
+  const fMonth = d3.utcFormat('%b %Y');
+  function ordinal(n) {
+    n = Math.round(n); const t = n % 100;
+    return n + (t >= 11 && t <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  }
+  async function loadStrength() {
+    if (SDATA) { safe('strength', drawStrength); return; }
+    const my = ++sseq, q = new URLSearchParams();
+    Object.entries(SOV).forEach(([k, v]) => { if (v) q.set(k, v); });
+    try {
+      const r = await fetch('/api/strength?' + q); const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+      if (my !== sseq) return;
+      SDATA = body; safe('strength', drawStrength);
+    } catch (e) { $('st-find').textContent = `Could not load strength: ${e.message}`; }
+  }
+  function stControls() {
+    const D = SDATA, P = D.profile, age = $('st-age');
+    if (!age.options.length) {
+      age.append(el('option', null, 'Profile'), el('option', null, 'All ages'), ...D.age_groups.map((g) => el('option', null, g)));
+      age.options[0].value = ''; age.options[1].value = 'all';
+      D.age_groups.forEach((g, i) => { age.options[i + 2].value = g; });
+      const re = () => { SOV.sex = $('st-sex').value; SOV.age = age.value; SOV.bw = $('st-bw').value; SDATA = null; loadStrength(); };
+      $('st-sex').addEventListener('change', re); age.addEventListener('change', re);
+      $('st-bw').addEventListener('change', re);
+      $('st-reset').addEventListener('click', () => { $('st-sex').value = ''; age.value = ''; $('st-bw').value = ''; re(); });
+    }
+    $('st-sex').value = SOV.sex; age.value = SOV.age; $('st-bw').value = SOV.bw;
+    $('st-bw').placeholder = P.bw && P.bw_source === 'weight trend' ? `${f1(P.bw)} (trend)` : 'Weight trend';
+    $('st-reset').hidden = !(SOV.sex || SOV.age || SOV.bw);
+    const bits = [];
+    if (P.sex) bits.push(`${SEXN[P.sex]}${P.sex_source === 'chosen' ? ' (chosen)' : ''}`);
+    bits.push(P.age === 'all' ? 'all ages' : `age ${P.age}${P.age_source === 'chosen' ? ' (chosen)' : ''}`);
+    if (P.bw) bits.push(`${f1(P.bw)} kg${P.bw_source === 'weight trend' && P.bw_date ? `, trend on ${fDateLong(parse(P.bw_date))}` : P.bw_source === 'chosen' ? ' (chosen)' : ''}`);
+    $('st-prof').textContent = `Comparing as: ${bits.join(', ')}`;
+  }
+  function drawStrength() {
+    const D = SDATA; if (!D) return;
+    safe('st-ctl', stControls);
+    const ok = D.lifts.filter((l) => l.status === 'ok');
+    const need = D.needs.map((n) => (n === 'sex' ? 'sex (Settings, Profile, or "Compare with" above)' : 'bodyweight (no weigh-ins yet; enter one above)'));
+    if (need.length) $('st-find').textContent = `To compare, add your ${need.join(' and ')}`;
+    else if (!ok.length) $('st-find').textContent = 'No squat, bench press or deadlift sets yet';
+    else {
+      const top = ok.reduce((a, b) => (b.percentile > a.percentile ? b : a));
+      $('st-find').textContent = `Your ${top.name.toLowerCase()} is stronger than ${Math.round(top.percentile)}% of raw lifters like you`;
+    }
+    safe('st-tiles', drawStTiles);
+    [['st-profile', drawStProfile], ['st-dist', drawStDist], ['st-hist', drawStHist], ['st-bal', drawStBal]].forEach(([id, fn]) => {
+      const box = $(id);
+      try { fn(box); } catch (e) { console.error(id, e); empty(box, 'This chart could not be drawn.'); }
+    });
+    const B = D.baseline;
+    $('st-src').replaceChildren(
+      document.createTextNode(`Baseline: ${B.source} data of ${fDateLong(parse(B.data_date))}, raw (unequipped) competitors, each lifter's best meet lift (${['squat', 'bench', 'deadlift'].map((k) => fInt(B.lifters[k])).join(', ')} lifters). ${B.license}. This page uses data from the OpenPowerlifting project, `),
+      Object.assign(el('a', null, 'openpowerlifting.org'), { href: B.source_url, target: '_blank', rel: 'noopener' }),
+      document.createTextNode('. Competitors are a strong, self-selected group, so percentiles here are lower than against the general public.'));
+  }
+  function drawStTiles() {
+    const box = $('st-tiles');
+    box.replaceChildren(...SDATA.lifts.map((L) => {
+      const t = el('div', 'hd-tile'), v = el('div', 'hd-tv');
+      t.appendChild(el('div', 'hd-tl', L.name));
+      if (L.status === 'ok') {
+        v.textContent = ordinal(L.percentile); v.appendChild(el('span', 'hd-unit', ' percentile'));
+        const d = L.vs_median_pct;
+        const g = L.group;
+        t.append(v, el('div', 'hd-ts', `${f1(L.best.e1rm)} kg e1RM, ${f1(L.x_bw)}× bodyweight`),
+          el('div', 'hd-ts', `Median ${f1(L.median)} kg (you ${d >= 0 ? '+' : ''}${f1(d)}%)`),
+          el('div', 'hd-ts', `${fInt(g.n)} ${SEXN[g.sex]}, ${g.age === 'all' ? 'all ages' : g.age}, ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg`));
+        if (!L.recent) t.appendChild(el('div', 'hd-ts', `Last done ${fDateLong(parse(L.best.date))}, older than 12 months`));
+        const c = el('span', `hd-chip ${L.percentile >= 50 ? 'g' : 'n'}`, `${L.best.weight_kg} kg × ${L.best.reps} on ${fDate(parse(L.best.date))}`);
+        t.appendChild(c);
+      } else {
+        v.textContent = '—'; t.appendChild(v);
+        const why = { no_sets: `No sets of ${L.titles.join(' or ')} with 1 to 10 reps`,
+                      no_profile: L.best ? `${f1(L.best.e1rm)} kg e1RM. Needs your sex and bodyweight to compare` : 'Needs your sex and bodyweight',
+                      no_group: 'Too few competitors near your bodyweight' }[L.status];
+        t.appendChild(el('div', 'hd-ts', why));
+      }
+      return t;
+    }));
+  }
+  function drawStProfile(box) {
+    const ok = SDATA.lifts.filter((l) => l.status === 'ok');
+    if (!ok.length) return empty(box, 'Nothing to compare yet');
+    const W = box.clientWidth, row = 40, m = { t: 8, r: 52, b: 26, l: 0 };
+    const svg0 = svgIn(box, W, 0, 'Strength profile');
+    m.l = textW(svg0, ok.map((l) => l.name)) + 12;
+    const H = m.t + m.b + row * ok.length;
+    const svg = svgIn(box, W, H, `Strength profile: ${ok.map((l) => `${l.name} ${ordinal(l.percentile)} percentile`).join(', ')}`);
+    const x = d3.scaleLinear([0, 100], [m.l, W - m.r]);
+    svg.append('g').attr('class', 'hd-grid').selectAll('line').data([0, 25, 75, 100]).join('line')
+      .attr('x1', x).attr('x2', x).attr('y1', m.t).attr('y2', H - m.b);
+    xAxis(svg, d3.axisBottom(x).tickValues([0, 25, 50, 75, 100]), H - m.b);
+    ok.forEach((l, i) => {
+      const y0 = m.t + i * row + 8, h = row - 16;
+      svg.append('rect').attr('x', m.l).attr('y', y0).attr('width', W - m.r - m.l).attr('height', h).attr('rx', 4).style('fill', 'var(--panel-2)');
+      svg.append('path').attr('d', hbar(y0, h, m.l, x(l.percentile))).style('fill', LIFTC[l.lift]);
+      svg.append('text').attr('x', m.l - 10).attr('y', y0 + h / 2).attr('dy', '0.35em').attr('text-anchor', 'end').attr('class', 'hd-endlab').text(l.name);
+      svg.append('text').attr('x', x(l.percentile) + 6).attr('y', y0 + h / 2).attr('dy', '0.35em').attr('class', 'hd-endlab').text(ordinal(l.percentile));
+    });
+    svg.append('line').attr('class', 'hd-ref').attr('x1', x(50)).attr('x2', x(50)).attr('y1', m.t).attr('y2', H - m.b);
+  }
+  function drawStDist(box) {
+    const ok = SDATA.lifts.filter((l) => l.status === 'ok');
+    if (!ok.length) { $('st-dseg').replaceChildren(); $('st-dsub').textContent = ''; return empty(box, 'Nothing to compare yet'); }
+    if (!ok.some((l) => l.lift === SLIFT)) SLIFT = ok[0].lift;
+    segs($('st-dseg'), ok.map((l) => [l.lift, l.name]), SLIFT, (k) => { SLIFT = k; store.set('stlift', k); safe('st-dist', () => drawStDist(box)); });
+    const L = ok.find((l) => l.lift === SLIFT), g = L.group;
+    $('st-dsub').textContent = `How estimated maxes spread among ${fInt(g.n)} raw ${SEXN[g.sex]}${g.age === 'all' ? '' : ` aged ${g.age}`} at ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg. Dashed: the median.`;
+    // Density from the percentile curve: 10% of lifters over the kg span from p-5 to p+5,
+    // then a moving average. A wide span evens out meet lifts clustering at round numbers.
+    const c = L.curve, K = 5;
+    let dens = [];
+    for (let i = K; i < c.length - K; i++) dens.push({ kg: c[i][1], d: (2 * K) / Math.max(c[i + K][1] - c[i - K][1], 0.5) });
+    dens = dens.map((p, i, a) => ({ kg: p.kg, d: d3.mean(a.slice(Math.max(0, i - 5), i + 6), (q) => q.d) }));
+    const W = box.clientWidth, H = 260, m = { t: 28, r: 12, b: 42, l: 12 };
+    const svg = svgIn(box, W, H, `${L.name}: stronger than ${Math.round(L.percentile)}% of the group`);
+    const x = d3.scaleLinear([Math.min(c[0][1], L.best.e1rm) * 0.95, Math.max(c[c.length - 1][1], L.best.e1rm) * 1.03], [m.l, W - m.r]).nice();
+    const y = d3.scaleLinear([0, d3.max(dens, (p) => p.d) * 1.1], [H - m.b, m.t]);
+    const pts = [{ kg: c[0][1], d: 0 }, ...dens, { kg: c[c.length - 1][1], d: 0 }];
+    const col = LIFTC[L.lift];
+    svg.append('path').attr('d', d3.area().x((p) => x(p.kg)).y0(y(0)).y1((p) => y(p.d)).curve(d3.curveBasis)(pts))
+      .style('fill', col).style('fill-opacity', 0.18);
+    svg.append('path').attr('d', d3.line().x((p) => x(p.kg)).y((p) => y(p.d)).curve(d3.curveBasis)(pts))
+      .attr('fill', 'none').style('stroke', col).attr('stroke-width', 2);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 90))), H - m.b);
+    svg.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', H - 6).attr('text-anchor', 'middle').text('Estimated one-rep max (kg)');
+    const xm = x(L.median);
+    svg.append('line').attr('class', 'hd-ref').attr('x1', xm).attr('x2', xm).attr('y1', m.t).attr('y2', H - m.b);
+    const xu = x(L.best.e1rm), end = xu > W * 0.65;
+    svg.append('line').attr('x1', xu).attr('x2', xu).attr('y1', m.t - 6).attr('y2', H - m.b).style('stroke', 'var(--fg)').attr('stroke-width', 2);
+    svg.append('text').attr('class', 'hd-endlab').attr('x', xu + (end ? -6 : 6)).attr('y', m.t - 12)
+      .attr('text-anchor', end ? 'end' : 'start').text(`You ${f1(L.best.e1rm)} kg, ${ordinal(L.percentile)} percentile`);
+  }
+  function drawStHist(box) {
+    const ok = SDATA.lifts.filter((l) => l.status === 'ok' && l.history.length);
+    const leg = $('st-hleg');
+    if (!ok.length) { leg.replaceChildren(); return empty(box, 'Nothing to compare yet'); }
+    legend(leg, ok.map((l) => [LIFTC[l.lift], l.name]));
+    const months = [...new Set(ok.flatMap((l) => l.history.map((h) => h.month)))].sort();
+    const rows = months.map((mo) => {
+      const r = { date: new Date(`${mo}-15T00:00:00Z`), month: mo };
+      ok.forEach((l) => { r[l.lift] = l.history.find((h) => h.month === mo) || null; });
+      return r;
+    });
+    const W = box.clientWidth, H = 240, m = { t: 12, r: 16, b: 26, l: 40 };
+    const svg = svgIn(box, W, H, 'Percentile over time');
+    const x = d3.scaleUtc(rows.length > 1 ? d3.extent(rows, (r) => r.date) : [d3.utcDay.offset(rows[0].date, -20), d3.utcDay.offset(rows[0].date, 20)], [m.l, W - m.r]);
+    const y = d3.scaleLinear([0, 100], [H - m.b, m.t]);
+    grid(svg, y, [0, 25, 50, 75, 100], m.l, W - m.r);
+    yAxis(svg, y, [0, 25, 50, 75, 100], (v) => v, m.l);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 110))), H - m.b);
+    ok.forEach((l) => {
+      const pts = rows.filter((r) => r[l.lift]);
+      svg.append('path').datum(pts).attr('fill', 'none').style('stroke', LIFTC[l.lift]).attr('stroke-width', 2)
+        .attr('d', d3.line().x((r) => x(r.date)).y((r) => y(r[l.lift].percentile)));
+      svg.append('g').selectAll('circle').data(pts).join('circle').attr('r', 3)
+        .attr('cx', (r) => x(r.date)).attr('cy', (r) => y(r[l.lift].percentile))
+        .style('fill', LIFTC[l.lift]).style('stroke', 'var(--panel)').attr('stroke-width', 1.5);
+    });
+    cross(box, svg, x, rows, W, H, m, (r) => [fMonth(r.date), ok.filter((l) => r[l.lift]).map((l) => {
+      const h = r[l.lift];
+      return [l.name, `${ordinal(h.percentile)} · ${f1(h.e1rm)} kg at ${f1(h.bw)} kg`, LIFTC[l.lift]];
+    })]);
+  }
+  function drawStBal(box) {
+    const D = SDATA, rows = D.balance;
+    const refs = Object.fromEntries(D.lifts.filter((l) => l.best && l.recent).map((l) => [l.lift, l]));
+    $('st-bsub').textContent = `Every other exercise done in at least ${D.min_sessions} sessions in the last 12 months: best estimated max as a share of the main lift it leans on (by Hevy's primary muscle) and as a multiple of bodyweight. The tick marks 100%. Click a name for its history.`;
+    if (!rows.length) return empty(box, 'No other weighted exercises with 1 to 10 reps in two or more sessions');
+    const groups = [...new Set(rows.map((r) => r.ref))];
+    box.replaceChildren(...groups.map((g) => {
+      const part = rows.filter((r) => r.ref === g), wrap = el('div', 'hd-st-grp');
+      const ref = g && refs[g];
+      const head = g ? `${REFN[g][0]}: % of your ${REFN[g][1]}${ref ? ` (${f1(ref.best.e1rm)} kg)` : ', not done in 12 months'}` : 'Other muscles: x bodyweight only';
+      wrap.appendChild(el('h3', 'hd-st-h', head));
+      const max = Math.max(100, d3.max(part, (r) => r.pct_of_ref || 0));
+      part.forEach((r) => {
+        const row = el('div', 'hd-hrow'), bar = el('div', 'hd-hbar'), i = el('i');
+        const share = r.pct_of_ref != null ? r.pct_of_ref / max : (r.x_bw || 0) / 3;
+        i.style.width = `${Math.min(1, share) * 100}%`; i.style.background = g ? LIFTC[g] : C.muted; bar.appendChild(i);
+        if (r.pct_of_ref != null) { const mk = el('b', 'hd-st-100'); mk.style.left = `${(100 / max) * 100}%`; bar.appendChild(mk); }
+        const val = [`${f1(r.e1rm)} kg`];
+        if (r.pct_of_ref != null) val.push(`${fInt(r.pct_of_ref)}%`);
+        if (r.x_bw != null) val.push(`${r.x_bw.toFixed(2)}× BW`);
+        const v = el('span', 'hd-hval', val.join(' · '));
+        v.title = `Best set ${r.best.weight_kg} kg × ${r.best.reps} on ${fDateLong(parse(r.best.date))}, ${r.sessions} sessions${r.muscle ? `, ${muscleName(r.muscle)}` : ''}`;
+        row.append(exLink(r.title), bar, v); wrap.appendChild(row);
+      });
+      return wrap;
+    }));
+  }
 
   // ---- recap ------------------------------------------------------------------------------
   let RDATA = null, rkey = '', rseq = 0;
@@ -2039,7 +2243,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${r.status}`);
       SET = body; drawSettings(false); setMsg('Saved. The dashboard now uses these values.', 'g');
-      exForget(); CDATA = null; RDATA = null; KDATA = null;
+      exForget(); CDATA = null; RDATA = null; KDATA = null; SDATA = null;
       load();
     } catch (e) { setMsg(`Not saved: ${e.message.replace(/^Not saved: /, '')}`, 'b'); } finally { btn.disabled = false; }
   });
