@@ -152,6 +152,8 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date, period_name: str |
             "reps": round(sum(s["reps"] or 0 for s in sets)),
             "steps": round(sum(r["steps"] or 0 for r in rows)),
             "steps_days": len(worn_steps),
+            "kcal_target_days": sum(1 for r in rows if r["kcal_in"] is not None
+                                    and r["kcal_target"]),
             "kcal_band_days": sum(1 for r in rows if r["kcal_in"] is not None and r["kcal_target"]
                                   and abs(r["kcal_in"] - r["kcal_target"]) <= 0.1 * r["kcal_target"]),
             "trend_start_kg": round(trend_before, 2) if trend_before else None,

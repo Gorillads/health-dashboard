@@ -709,7 +709,7 @@
   const TILES = [
     { k: 'weight_kg', l: 'Trend weight', u: 'kg', f: f1, dir: 0, ctx: (s) => (s.rate_pct_week == null ? '' : `${fS2(s.rate_pct_week)}% of bodyweight a week`) },
     { k: 'kcal', l: 'Calories per day', u: 'kcal', f: fInt, dir: 0, ctx: (s) => (s.kcal_target ? `target ${fInt(s.kcal_target)} · ` : '') + `${s.logged_days} of ${s.days} days logged` },
-    { k: 'protein_g', l: 'Protein per day', u: 'g', f: fInt, dir: 1, ctx: (s) => `on target ${s.protein_hit_days} of ${s.logged_days} logged days` },
+    { k: 'protein_g', l: 'Protein per day', u: 'g', f: fInt, dir: 1, ctx: (s) => (s.protein_target_days ? `on target ${s.protein_hit_days} of ${s.protein_target_days} days with a target` : 'no MacrosFirst target in the period') },
     { k: 'tdee', l: 'Estimated TDEE', u: 'kcal', f: fInt, dir: 0, ctx: (s, D) => `${methodName(D.tdee.primary_method)}, ${D.tdee.primary_window} days to the period end` },
     { k: 'sessions', l: 'Workouts', u: '', f: fInt, dir: 1, tot: 1, ctx: (s) => `${f1(s.sessions / (s.days / 7))} a week` },
     { k: 'training_min', l: 'Training time', u: 'h', f: (v) => f1(v / 60), dir: 1, tot: 1, ctx: (s) => (s.avg_session_min ? `average workout ${s.avg_session_min} min` : '') },
@@ -925,8 +925,8 @@
     const k = G.week;
     const of = (a, b) => `${a} of ${b}`;
     cols.push(goalCol(`Week of ${fDate(parse(k.week))}${k.complete ? '' : ' (so far)'}`, [
-      goalRow('Protein on target', `${of(k.protein_days, k.logged_days)} logged days`, k.logged_days ? k.protein_days / k.logged_days : 0),
-      goalRow('Calories within 10% of target', `${of(k.kcal_band_days, k.logged_days)} logged days`, k.logged_days ? k.kcal_band_days / k.logged_days : 0),
+      goalRow('Protein on target', k.protein_target_days ? `${of(k.protein_days, k.protein_target_days)} days with a target` : 'no target', k.protein_target_days ? k.protein_days / k.protein_target_days : 0),
+      goalRow('Calories within 10% of target', k.kcal_target_days ? `${of(k.kcal_band_days, k.kcal_target_days)} days with a target` : 'no target', k.kcal_target_days ? k.kcal_band_days / k.kcal_target_days : 0),
       goalRow('Workouts', of(k.sessions, k.sessions_target), k.sessions_target ? k.sessions / k.sessions_target : 0),
       goalRow(`Muscles with ${DATA.volume.band[0]}–${DATA.volume.band[1]} hard sets`, of(k.muscles_in_band, k.muscles_tracked), k.muscles_tracked ? k.muscles_in_band / k.muscles_tracked : 0),
     ], `${k.logged_days} of ${k.days} days logged.${k.complete ? '' : ' The week is not over yet.'}`));
@@ -1557,7 +1557,7 @@
       bigTile('Personal records', fInt(s.prs), '', `${fInt(s.working_sets)} working sets, ${fInt(T.reps)} reps`, rchip('prs', s.prs, p && p.prs)),
       bigTile('Steps', steps, '', T.steps ? `about ${fInt(T.steps * 0.75 / 1000)} km at 0.75 m a step` : 'no step data', null),
       bigTile('Sleep per night', s.sleep_h != null ? hm(s.sleep_h) : '—', '', 'average, naps left out', rchip('sleep_h', s.sleep_h, p && p.sleep_h)),
-      bigTile('Days food logged', fInt(s.logged_days), '', `of ${s.days} · ${fInt(T.kcal_band_days)} within 10% of target`, rchip('logged', s.logged_days, p && p.logged_days, 1)),
+      bigTile('Days food logged', fInt(s.logged_days), '', `of ${s.days} · ${T.kcal_target_days ? `${fInt(T.kcal_band_days)} of ${fInt(T.kcal_target_days)} with a target were within 10%` : 'no MacrosFirst targets in the period'}`, rchip('logged', s.logged_days, p && p.logged_days, 1)),
       bigTile('Weight change', wchg != null ? fS1(wchg) : '—', wchg != null ? 'kg' : '', T.trend_start_kg != null && s.weight_kg != null ? `${f1(T.trend_start_kg)} to ${f1(s.weight_kg)} kg, trend` : 'trend weight', null),
     );
     segs($('r-hmseg'), [['train', 'Training'], ['steps', 'Steps'], ['band', 'Calories on target'], ['sleep', 'Sleep']], HMk, (k) => { HMk = k; store.set('hm', k); drawRecap(); });
@@ -1567,7 +1567,7 @@
   const HM_TXT = {
     train: ['Training minutes per day. Lighter to darker: a short workout to 90 minutes or more. Empty: rest day.', (r) => (r.workouts ? Math.max(r.train_min || 0, 20) : r.workouts === 0 ? 0 : null), 0, 90],
     steps: ['Steps per day with the watch worn. Lighter to darker: 1,000 to 15,000 or more. Empty: not worn.', (r) => (r.steps >= 1000 ? r.steps : null), 1000, 15000],
-    band: ['Calories against the day\'s target. Dark: within 10%. Light: logged but off target. Empty: not logged.', (r) => (r.kcal_in == null ? null : r.kcal_target && Math.abs(r.kcal_in - r.kcal_target) <= 0.1 * r.kcal_target ? 1 : 0.01), 0, 1],
+    band: ['Calories against the day\'s target. Dark: within 10%. Light: off target. Outlined: logged, but there was no MacrosFirst target that day. Empty: not logged.', (r) => (r.kcal_in == null ? null : !r.kcal_target ? null : Math.abs(r.kcal_in - r.kcal_target) <= 0.1 * r.kcal_target ? 1 : 0.01), 0, 1],
     sleep: ['Hours asleep per night. Lighter to darker: under 5.5 h to 9 h or more. Empty: no data.', (r) => (r.sleep_min != null ? r.sleep_min / 60 : null), 5.5, 9],
   };
   function drawCalendar() {
@@ -1589,7 +1589,7 @@
       svg.append('g').selectAll('rect').data(ds).join('rect')
         .attr('x', (r) => 36 + col(r) * stp).attr('y', (r) => 18 + ((r.d.getUTCDay() + 6) % 7) * stp)
         .attr('width', cell).attr('height', cell).attr('rx', 3)
-        .attr('class', (r) => `hd-hm-c l${level(val(r))}${r.date === R.today ? ' today' : ''}`)
+        .attr('class', (r) => `hd-hm-c l${level(val(r))}${HMk === 'band' && r.kcal_in != null && !r.kcal_target ? ' nt' : ''}${r.date === R.today ? ' today' : ''}`)
         .on('pointermove', (ev, r) => {
           const [px, py] = d3.pointer(ev, box);
           tp.show(px, py, d3.utcFormat('%A %-d %b %Y')(r.d), [

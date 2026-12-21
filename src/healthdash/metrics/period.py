@@ -138,6 +138,10 @@ def stats(days: Sequence[dict], sessions: Sequence[dict], prs: Sequence[dict],
         "kcal_target": _avg(rng, "kcal_target"),
         "logged_days": len(logged), "kcal_in_band_days": in_band,
         "protein_hit_days": prot_hit,
+        # Days before a MacrosFirst plan have no target: unknown, not off target.
+        "kcal_target_days": sum(1 for d in logged if d.get("kcal_target")),
+        "protein_target_days": sum(1 for d in logged if d.get("protein_g") is not None
+                                   and d.get("protein_target_g")),
         "tdee": t.get(tdee_method) if t.get(tdee_method) is not None else t.get("trend_slope"),
         "sessions": len(ss), "training_min": round(sum(mins)),
         "avg_session_min": round(mean(mins)) if mins else None,

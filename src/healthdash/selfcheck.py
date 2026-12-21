@@ -83,6 +83,37 @@ def coverage(conn: sqlite3.Connection, today: date) -> dict:
             "workouts": {"total": w[0], "last_28": w[1] or 0, "no_end_time": w[2] or 0}}
 
 
+GOOGLE_METRICS = ("steps", "kcal_out", "sleep_min", "resting_hr", "hrv_ms")
+
+
+def google_notes(conn: sqlite3.Connection, cfg: Config) -> list[str]:
+    """Why steps, calories burned, sleep and heart data are empty, if they are."""
+    n = conn.execute(
+        f"SELECT COUNT(*) FROM daily_metric_resolved WHERE metric IN "
+        f"({','.join('?' * len(GOOGLE_METRICS))})", GOOGLE_METRICS).fetchone()[0]
+    if n:
+        return []
+    from healthdash.adapters.google_health import setup as gsetup
+    head = "No steps, calories burned, sleep or heart data: "
+    if not gsetup.configured():
+        return [head + "Google Health is not set up (GOOGLE_OAUTH_CLIENT_FILE is empty in "
+                ".env). See 'Google Health' in the README."]
+    if not gsetup.token_store(cfg).path.exists():
+        return [head + "Google is set up but not signed in. Run: uv run hd google auth, "
+                "then: uv run hd sync google"]
+    rows = conn.execute("SELECT source, last_success_at, last_error FROM sync_state "
+                        "WHERE source LIKE 'google%'").fetchall()
+    if not rows:
+        return [head + "signed in, but never synced. Run: uv run hd sync google"]
+    errs = [r["source"] for r in rows if r["last_error"]]
+    if errs:
+        return [head + f"the last Google sync failed ({', '.join(errs)}). Run: uv run hd "
+                "google status, then: uv run hd sync google, and share the output."]
+    return [head + "Google syncs run without errors but return no days. The watch data may "
+            "not reach Google Health: check that the Fitbit app syncs, then run: "
+            "uv run hd sync google --full"]
+
+
 def notes(conn: sqlite3.Connection, file_cfg: Config, today: date) -> list[str]:
     """Things that make numbers wrong or empty, and how to fix them."""
     cfg = settings.effective(conn, file_cfg)
@@ -102,6 +133,14 @@ def notes(conn: sqlite3.Connection, file_cfg: Config, today: date) -> list[str]:
     if unmapped:
         out.append(f"{unmapped} exercise(s) have no muscle group, so they are left out of "
                    "volume per muscle and records. Run: uv run hd hevy muscles-export")
+    out += google_notes(conn, file_cfg)
+    first_t, before = conn.execute(
+        "SELECT MIN(date), (SELECT COUNT(*) FROM daily_metric_resolved a WHERE a.metric = 'kcal_in' "
+        "AND a.date < (SELECT MIN(date) FROM daily_metric_resolved WHERE metric = 'kcal_target')) "
+        "FROM daily_metric_resolved WHERE metric = 'kcal_target'").fetchone()
+    if first_t and before:
+        out.append(f"{before} logged days before {first_t} have no MacrosFirst calorie target. "
+                   "They count as logged, but not as on or off target.")
     since = (today - timedelta(days=28)).isoformat()
     no_target = conn.execute(
         "SELECT COUNT(*) FROM daily_metric_resolved a WHERE a.metric = 'kcal_in' AND a.date >= ? "
@@ -109,7 +148,7 @@ def notes(conn: sqlite3.Connection, file_cfg: Config, today: date) -> list[str]:
         "AND b.metric = 'kcal_target')", (since,)).fetchone()[0]
     if no_target:
         out.append(f"{no_target} of the last 28 logged days have no calorie target from "
-                   "MacrosFirst; the fallback in Settings is used for them.")
+                   "MacrosFirst; the calorie flag uses the fallback in Settings for them.")
     weighed = conn.execute("SELECT COUNT(*) FROM daily_metric_resolved WHERE metric = 'weight_kg' "
                            "AND date >= ?", (since,)).fetchone()[0]
     if weighed < 8:

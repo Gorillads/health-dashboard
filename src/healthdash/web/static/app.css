@@ -277,6 +277,7 @@ rect.hd-hm-c.l3, i.hd-hm-c.l3 { fill: #2370cd; background: #2370cd; }
 rect.hd-hm-c.l4, i.hd-hm-c.l4 { fill: #0e3d7e; background: #0e3d7e; }
 i.hd-hm-c.l0 { background: var(--panel-2); }
 rect.hd-hm-c.today { stroke: var(--fg); stroke-width: 1.5; }
+rect.hd-hm-c.nt { fill: transparent; stroke: var(--axis); stroke-width: 1.5; }
 .hd-hm-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 10px; font-size: 13px; color: var(--fg-muted); }
 .hd-hm-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .hd-hm-txt { flex-basis: 100%; }

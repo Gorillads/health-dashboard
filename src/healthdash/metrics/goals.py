@@ -84,6 +84,9 @@ def week_targets(days: Sequence[dict], sessions: Sequence[dict],
         "week": wk.isoformat(), "days": (last - wk).days + 1,
         "complete": last == wk + timedelta(days=6),
         "logged_days": len(logged),
+        "kcal_target_days": sum(1 for d in logged if d.get("kcal_target")),
+        "protein_target_days": sum(1 for d in logged if d.get("protein_g") is not None
+                                   and d.get("protein_target_g")),
         "protein_days": sum(1 for d in logged if d.get("protein_target_g")
                             and (d.get("protein_g") or 0) >= d["protein_target_g"]),
         "kcal_band_days": sum(1 for d in logged if d.get("kcal_target") and
