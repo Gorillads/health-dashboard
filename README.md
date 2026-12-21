@@ -22,7 +22,7 @@ optional (backup data only).
 | V4 | Recap tab: big numbers, calendar heatmap, month by month, top exercises, strength, patterns | done |
 | V5 | Correlations on the Overview: calories vs weight change, sleep vs training, any two measures | done |
 | M5 | Hourly sync, nightly backup, Windows autostart (`hd start`, `hd stop`, `hd backup`, `hd autostart`) | done |
-| Strength | Strength tab: main lifts vs OpenPowerlifting raw lifters, percentile over time, all exercises balance | done |
+| Strength | Strength tab: main lifts vs the general population (Cooper norms) or powerlifting competitors, percentile over time, all exercises balance | done |
 
 ## Source of truth per metric
 
@@ -242,7 +242,7 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 | Nutrition | Calories vs TDEE, macros, protein per kg, calories by weekday, fiber and water, TDEE by method, logging consistency |
 | Body | Bodyweight and trend, weekly weight change against the band, Hevy body measurements |
 | Training | One exercise in detail (pick it, or click an exercise name anywhere): best and change in e1RM, progress chart with records and goal, sets per week, records, recent sessions. Then sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
-| Strength | Squat, bench press and deadlift against raw powerlifting competitors of your sex, age group and bodyweight: percentile tiles, strength profile, where you sit in the spread, percentile month by month, and every other exercise as a share of your own main lift (see below) |
+| Strength | Squat, bench press and deadlift against the general population of your sex and age (default) or raw powerlifting competitors of your sex, age group and bodyweight: percentile tiles, strength profile, where you sit in the spread, percentile month by month, and every other exercise as a share of your own main lift (see below) |
 | Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
 | Compare | Two weeks, months or 4-week blocks side by side (all 16 stats with change), A and B by day, metrics over time (pick up to 4), exercises side by side (pick up to 4) |
 | Recap | A look back over the period (pick a year for a yearly recap): big numbers with change, a calendar of every day (training, steps, calories on target or sleep), month-by-month bars, most trained exercises, main-lift strength start to end, and patterns |
@@ -295,14 +295,19 @@ API: `GET /api/recap` with the same `period`, `start`, `end` and `cmp` parameter
 | Part | How it works |
 |---|---|
 | Your lift | Best e1RM (Epley, sets of 1 to `e1rm_max_reps` reps, warm-ups left out) in the last 12 months, from the Hevy titles in `[training] main_lifts`. A lift not done for 12 months uses its all-time best and says so. |
+| Compare against | **General population** (default): bench press from the Cooper Institute norms (1RM / bodyweight at the 5th, 25th, 50th, 75th and 95th percentile by sex and 10-year age band, Cooper Clinic patients on a machine bench), interpolated on the normal z scale. Squat and deadlift have no general-population norms, so they are estimated as the bench norm x the median squat/bench (men 1.51, women 1.81) and deadlift/bench (1.77, 2.21) ratio of raw lifters in OpenPowerlifting, and marked as estimates. **Powerlifting competitors**: the OpenPowerlifting table below. Competitors are far stronger than the public. |
 | Who you are compared with | Sex and birth date from `[profile]` (Settings tab), bodyweight from the weight trend (MacrosFirst). The tab can override all three for a what-if view; nothing is saved. |
-| Baseline | OpenPowerlifting, raw (unequipped) only, each lifter once per lift at their best meet result with the bodyweight and age from that meet. Table of sex x age group x 2.5 kg bodyweight bin with the lift at every 2.5th percentile (`metrics/opl_baseline.json`, 0.8 MB). |
+| Competitors baseline | OpenPowerlifting, raw (unequipped) only, each lifter once per lift at their best meet result with the bodyweight and age from that meet. Table of sex x age group x 2.5 kg bodyweight bin with the lift at every 2.5th percentile (`metrics/opl_baseline.json`, 0.8 MB). |
 | Group | Bins within +/-5% of your bodyweight, widened by 2.5% steps up to +/-20% until 300 lifters are in it; if your age group is still too small, all ages. Percentile = share of the group below your lift. |
 | Over time | Best e1RM of each month, compared at your weight trend and age group in that month. |
 | Balance | Every other exercise done in 2+ sessions in 12 months: best e1RM as % of your bench press (chest, shoulders, triceps), squat (quads, glutes, calves, adductors, abductors) or deadlift (hamstrings, back, lats, traps, biceps, forearms), and x bodyweight. |
 
-Competitors are a strong, self-selected group, so a percentile here is lower than it would be
-against the general public. To refresh the baseline, download the bulk CSV from
+Competitors are a strong, self-selected group, so a percentile against them is far lower than
+against the general public. The Cooper norms are a better everyday reference, with limits: one
+measured lift (machine bench), five published percentiles, and clinic patients who were fitter
+than average. Source of the Cooper values: The Cooper Institute, Physical Fitness Assessments
+and Norms for Adults and Law Enforcement (2013), as listed at
+https://fitnessnorms.com/strength/cooper-bench-press/ (`metrics/general.py`). To refresh the baseline, download the bulk CSV from
 https://openpowerlifting.gitlab.io/opl-csv/bulk-csv.html, unzip it and run
 `uv run python scripts/build_baseline.py path/to/openpowerlifting-YYYY-MM-DD.csv`.
 
@@ -310,7 +315,7 @@ This page uses data from the OpenPowerlifting project, https://www.openpowerlift
 You may download a copy of the data at https://gitlab.com/openpowerlifting/opl-data. The data
 is in the public domain.
 
-API: `GET /api/strength`, optional `sex` (M/F), `age` (age group or `all`) and `bw` (kg).
+API: `GET /api/strength`, optional `ref` (`general` or `competitors`), `sex` (M/F), `age` (an age group of that reference) and `bw` (kg).
 
 ### Settings tab
 
@@ -457,7 +462,7 @@ src/healthdash/
   adapters/            one package per source (base.py defines the contract)
   metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py,
                        compare.py, exercises.py, recap.py, correlate.py, strength.py), periods (period.py), goals (goals.py),
-                       OpenPowerlifting baseline (baseline.py, opl_baseline.json)
+                       OpenPowerlifting baseline (baseline.py, opl_baseline.json), Cooper norms (general.py)
   web/                 FastAPI app and the static page
 scripts/build_baseline.py  rebuilds opl_baseline.json from the OpenPowerlifting CSV
 tests/                 pytest; fixtures are synthetic or anonymised, never real exports

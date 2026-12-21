@@ -11,7 +11,7 @@ from test_metrics_dashboard import TODAY, seed
 
 from healthdash.adapters.hevy.sync import upsert_workout
 from healthdash.config import Config, Paths, Profile
-from healthdash.metrics import strength
+from healthdash.metrics import general, strength
 from healthdash.metrics.baseline import (
     QUANTILES,
     Baseline,
@@ -153,7 +153,7 @@ def cfg_male():
 
 def test_build_compares_main_lifts(conn, base):
     seed_more(conn)
-    out = strength.build(conn, cfg_male(), TODAY, base=base)
+    out = strength.build(conn, cfg_male(), TODAY, base=base, ref="competitors")
     p = out["profile"]
     assert p["sex"] == "M" and p["age"] == "24-34" and p["years"] == 31
     assert p["bw_source"] == "weight trend" and 88 < p["bw"] < 90       # MacrosFirst, not Hevy
@@ -172,7 +172,7 @@ def test_build_compares_main_lifts(conn, base):
 
 def test_history_uses_bodyweight_and_age_at_the_time(conn, base):
     seed_more(conn)
-    out = strength.build(conn, cfg_male(), TODAY, base=base)
+    out = strength.build(conn, cfg_male(), TODAY, base=base, ref="competitors")
     sq = next(r for r in out["lifts"] if r["lift"] == "squat")
     first = sq["history"][0]
     # two years ago: before the first weigh-in, so the first trend value; age then 29
@@ -183,7 +183,7 @@ def test_history_uses_bodyweight_and_age_at_the_time(conn, base):
 
 def test_balance_rows(conn, base):
     seed_more(conn)
-    out = strength.build(conn, cfg_male(), TODAY, base=base)
+    out = strength.build(conn, cfg_male(), TODAY, base=base, ref="competitors")
     rows = {r["title"]: r for r in out["balance"]}
     assert "Bicep Curl (Dumbbell)" not in rows               # one session only
     assert "Squat (Barbell)" not in rows and "Stretching" not in rows
@@ -199,10 +199,11 @@ def test_balance_rows(conn, base):
 
 def test_missing_profile_and_overrides(conn, base):
     seed_more(conn)
-    out = strength.build(conn, Config(), TODAY, base=base)
+    out = strength.build(conn, Config(), TODAY, base=base, ref="competitors")
     assert out["needs"] == ["sex"] and out["profile"]["age"] == "all"
     assert {r["status"] for r in out["lifts"]} == {"no_profile", "no_sets"}
-    w = strength.build(conn, Config(), TODAY, sex="F", age="35-39", bw=63, base=base)
+    w = strength.build(conn, Config(), TODAY, sex="F", age="35-39", bw=63, base=base,
+                       ref="competitors")
     p = w["profile"]
     assert (p["sex"], p["sex_source"], p["age"], p["bw"], p["bw_source"]) == \
         ("F", "chosen", "35-39", 63, "chosen")
@@ -210,11 +211,11 @@ def test_missing_profile_and_overrides(conn, base):
     assert all(h["bw"] == 63 for h in sq["history"])
     for bad in ({"sex": "X"}, {"age": "20-29"}, {"bw": 10.0}, {"bw": float("nan")}):
         with pytest.raises(strength.StrengthError):
-            strength.build(conn, Config(), TODAY, base=base, **bad)
+            strength.build(conn, Config(), TODAY, base=base, ref="competitors", **bad)
 
 
 def test_empty_db(conn, base):
-    out = strength.build(conn, cfg_male(), TODAY, base=base)
+    out = strength.build(conn, cfg_male(), TODAY, base=base, ref="competitors")
     assert out["needs"] == ["bodyweight"] and out["balance"] == []
     assert {r["status"] for r in out["lifts"]} == {"no_sets"}
 
@@ -230,5 +231,54 @@ def test_api(tmp_path):
                    base_url="http://127.0.0.1:8765")
     r = c.get("/api/strength")
     assert r.status_code == 200 and r.json()["baseline"]["source"] == "OpenPowerlifting"
-    assert c.get("/api/strength?sex=M&age=all&bw=85").json()["profile"]["bw"] == 85
+    assert c.get("/api/strength?sex=M&age=all&bw=85&ref=competitors").json()["profile"][
+        "bw"] == 85
+    g = c.get("/api/strength?sex=M&age=30-39&bw=85").json()
+    assert g["ref"] == "general" and g["age_groups"][0] == "20-29"
+    assert c.get("/api/strength?ref=nope").status_code == 400
+    assert c.get("/api/strength?age=24-34").status_code == 400      # not a Cooper band
     assert c.get("/api/strength?sex=Q").status_code == 400
+
+
+# ---- general population (Cooper) --------------------------------------------------------------
+def test_general_band_and_published_points():
+    assert general.band(19) == "20-29" and general.band(34) == "30-39"
+    assert general.band(60) == "60+" and general.band(None) is None
+    # at a published percentile you get exactly that percentile
+    r = general.compare("bench", "M", "30-39", 80, 0.93 * 80)
+    assert r["percentile"] == pytest.approx(50, abs=0.1) and r["median"] == pytest.approx(74.4)
+    assert general.compare("bench", "M", "30-39", 80, 1.08 * 80)["percentile"] == \
+        pytest.approx(75, abs=0.1)
+    assert general.compare("bench", "F", "20-29", 60, 1.01 * 60)["percentile"] == \
+        pytest.approx(95, abs=0.1)
+    # beyond the table it keeps rising, within 0.1..99.9
+    assert general.compare("bench", "M", "30-39", 80, 300)["percentile"] == 99.9
+    assert general.compare("bench", "M", "30-39", 80, 5)["percentile"] == 0.1
+
+
+def test_general_squat_deadlift_estimated_from_bench():
+    b = general.compare("bench", "M", "20-29", 90, 100)
+    s = general.compare("squat", "M", "20-29", 90, 100 * general.RATIO["M"]["squat"])
+    assert s["percentile"] == pytest.approx(b["percentile"], abs=0.1)
+    assert s["group"]["estimated"] and not b["group"]["estimated"]
+    c = s["curve"]
+    assert len(c) == 99 and all(a[1] < b2[1] for a, b2 in pairwise(c)) and c[0][1] > 0
+    assert general.compare("bench", "X", "20-29", 90, 100) is None
+
+
+def test_build_general(conn, base):
+    seed_more(conn)
+    out = strength.build(conn, cfg_male(), TODAY, base=base)
+    assert out["ref"] == "general" and out["profile"]["age"] == "30-39" and out["needs"] == []
+    by = {r["lift"]: r for r in out["lifts"]}
+    bench = by["bench"]
+    assert bench["status"] == "ok" and not bench["group"]["estimated"]
+    # 110 kg at about 89 kg bodyweight = 1.24 x BW: between the 75th and 95th for men 30-39
+    assert 75 < bench["percentile"] < 95
+    assert by["squat"]["group"]["estimated"]
+    # two years ago he was 29: the 20-29 band, so a different table
+    assert by["squat"]["history"][0]["age"] == "20-29"
+    nobirth = strength.build(conn, Config(profile=Profile(sex="male")), TODAY, base=base)
+    assert nobirth["needs"] == ["age"]
+    assert strength.build(conn, Config(profile=Profile(sex="male")), TODAY, base=base,
+                          age="40-49")["needs"] == []

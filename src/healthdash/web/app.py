@@ -243,13 +243,14 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
 
     @app.get("/api/strength")
     def get_strength(sex: str | None = None, age: str | None = None,
-                     bw: float | None = None):
-        """The Strength tab. sex (M/F), age (age group or "all") and bw (kg) override the
-        profile and the weight trend for this view only."""
+                     bw: float | None = None, ref: str = "general"):
+        """The Strength tab. ref: general (Cooper norms) or competitors (OpenPowerlifting).
+        sex (M/F), age (age group of that reference) and bw (kg) override the profile and
+        the weight trend for this view only."""
         conn = db()
         try:
             return strength.build(conn, settings.effective(conn, cfg), today(), sex or None,
-                                  age or None, bw)
+                                  age or None, bw, ref=ref)
         except strength.StrengthError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         finally:

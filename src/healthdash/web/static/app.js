@@ -1554,7 +1554,7 @@
   // /api/strength: main lifts vs OpenPowerlifting raw lifters, month by month, and the balance
   // of every other exercise against your own main lifts.
   let SDATA = null, sseq = 0, SLIFT = store.get('stlift', 'squat');
-  const SOV = { sex: '', age: '', bw: '' };            // what-if overrides, this visit only
+  const SOV = { ref: store.get('stref', 'general'), sex: '', age: '', bw: '' };   // what-if overrides, this visit only
   const LIFTC = { squat: C.s1, bench: C.s2, deadlift: C.s3 };
   const SEXN = { M: 'men', F: 'women' };
   const REFN = { bench: ['Push', 'bench press'], squat: ['Legs', 'squat'], deadlift: ['Pull and hinge', 'deadlift'] };
@@ -1575,11 +1575,18 @@
     } catch (e) { $('st-find').textContent = `Could not load strength: ${e.message}`; }
   }
   function stControls() {
-    const D = SDATA, P = D.profile, age = $('st-age');
-    if (!age.options.length) {
-      age.append(el('option', null, 'Profile'), el('option', null, 'All ages'), ...D.age_groups.map((g) => el('option', null, g)));
-      age.options[0].value = ''; age.options[1].value = 'all';
-      D.age_groups.forEach((g, i) => { age.options[i + 2].value = g; });
+    const D = SDATA, P = D.profile, age = $('st-age'), gen = D.ref === 'general';
+    const opts = [['', 'Profile'], ...(gen ? [] : [['all', 'All ages']]), ...D.age_groups.map((g) => [g, g])];
+    age.replaceChildren(...opts.map(([v, l]) => { const o = el('option', null, l); o.value = v; return o; }));
+    segs($('st-ref'), [['general', 'General population'], ['competitors', 'Powerlifting competitors']], D.ref, (k) => {
+      if (k === SOV.ref) return;
+      SOV.ref = k; SOV.age = ''; store.set('stref', k); SDATA = null; loadStrength();
+    });
+    $('st-intro').textContent = gen
+      ? 'Your squat, bench press and deadlift against adults of your sex and age (Cooper Institute norms), and your other exercises against your own main lifts. Each lift is your best estimated one-rep max (Epley) in the last 12 months. This tab does not follow the period at the top.'
+      : 'Your squat, bench press and deadlift against raw powerlifting competitors of your sex, age group and bodyweight, and your other exercises against your own main lifts. Each lift is your best estimated one-rep max (Epley) in the last 12 months. This tab does not follow the period at the top.';
+    if (!$('st-bw').dataset.on) {
+      $('st-bw').dataset.on = '1';
       const re = () => { SOV.sex = $('st-sex').value; SOV.age = age.value; SOV.bw = $('st-bw').value; SDATA = null; loadStrength(); };
       $('st-sex').addEventListener('change', re); age.addEventListener('change', re);
       $('st-bw').addEventListener('change', re);
@@ -1590,7 +1597,7 @@
     $('st-reset').hidden = !(SOV.sex || SOV.age || SOV.bw);
     const bits = [];
     if (P.sex) bits.push(`${SEXN[P.sex]}${P.sex_source === 'chosen' ? ' (chosen)' : ''}`);
-    bits.push(P.age === 'all' ? 'all ages' : `age ${P.age}${P.age_source === 'chosen' ? ' (chosen)' : ''}`);
+    if (P.age) bits.push(P.age === 'all' ? 'all ages' : `age ${P.age}${P.age_source === 'chosen' ? ' (chosen)' : ''}`);
     if (P.bw) bits.push(`${f1(P.bw)} kg${P.bw_source === 'weight trend' && P.bw_date ? `, trend on ${fDateLong(parse(P.bw_date))}` : P.bw_source === 'chosen' ? ' (chosen)' : ''}`);
     $('st-prof').textContent = `Comparing as: ${bits.join(', ')}`;
   }
@@ -1598,19 +1605,27 @@
     const D = SDATA; if (!D) return;
     safe('st-ctl', stControls);
     const ok = D.lifts.filter((l) => l.status === 'ok');
-    const need = D.needs.map((n) => (n === 'sex' ? 'sex (Settings, Profile, or "Compare with" above)' : 'bodyweight (no weigh-ins yet; enter one above)'));
+    const need = D.needs.map((n) => ({ sex: 'sex (Settings, Profile, or "Sex" above)', age: 'birth date (Settings, Profile, or "Age group" above)', bodyweight: 'bodyweight (no weigh-ins yet; enter one above)' }[n]));
     if (need.length) $('st-find').textContent = `To compare, add your ${need.join(' and ')}`;
     else if (!ok.length) $('st-find').textContent = 'No squat, bench press or deadlift sets yet';
     else {
       const top = ok.reduce((a, b) => (b.percentile > a.percentile ? b : a));
-      $('st-find').textContent = `Your ${top.name.toLowerCase()} is stronger than ${Math.round(top.percentile)}% of raw lifters like you`;
+      const who = D.ref === 'general' ? `${SEXN[D.profile.sex]} your age` : `raw powerlifting competitors like you`;
+      $('st-find').textContent = `Your ${top.name.toLowerCase()} is stronger than ${Math.round(top.percentile)}% of ${who}`;
     }
     safe('st-tiles', drawStTiles);
     [['st-profile', drawStProfile], ['st-dist', drawStDist], ['st-hist', drawStHist], ['st-bal', drawStBal]].forEach(([id, fn]) => {
       const box = $(id);
       try { fn(box); } catch (e) { console.error(id, e); empty(box, 'This chart could not be drawn.'); }
     });
-    const B = D.baseline;
+    const B = D.baseline, G = D.general;
+    if (D.ref === 'general') {
+      const r = G.ratios[D.profile.sex || 'M'];
+      $('st-src').replaceChildren(
+        document.createTextNode(`Bench press: ${G.source}, ${G.title}. ${G.population}, by sex and age band, at the 5th, 25th, 50th, 75th and 95th percentile; between those the spread is interpolated. Squat and deadlift have no general-population norms, so they are estimated as the bench norm times the typical squat/bench (${r.squat}) and deadlift/bench (${r.deadlift}) ratio of raw lifters in OpenPowerlifting. Treat them as a rough guide. The patients were fitter than average and used a machine bench, so you may rank a bit lower than against everyone. Norms as listed by `),
+        Object.assign(el('a', null, 'fitnessnorms.com'), { href: G.url, target: '_blank', rel: 'noopener' }), document.createTextNode('.'));
+      return;
+    }
     $('st-src').replaceChildren(
       document.createTextNode(`Baseline: ${B.source} data of ${fDateLong(parse(B.data_date))}, raw (unequipped) competitors, each lifter's best meet lift (${['squat', 'bench', 'deadlift'].map((k) => fInt(B.lifters[k])).join(', ')} lifters). ${B.license}. This page uses data from the OpenPowerlifting project, `),
       Object.assign(el('a', null, 'openpowerlifting.org'), { href: B.source_url, target: '_blank', rel: 'noopener' }),
@@ -1627,14 +1642,14 @@
         const g = L.group;
         t.append(v, el('div', 'hd-ts', `${f1(L.best.e1rm)} kg e1RM, ${f1(L.x_bw)}× bodyweight`),
           el('div', 'hd-ts', `Median ${f1(L.median)} kg (you ${d >= 0 ? '+' : ''}${f1(d)}%)`),
-          el('div', 'hd-ts', `${fInt(g.n)} ${SEXN[g.sex]}, ${g.age === 'all' ? 'all ages' : g.age}, ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg`));
+          el('div', 'hd-ts', g.n == null ? `${SEXN[g.sex]} ${g.age}, ${g.estimated ? `estimated: bench norm × ${g.ratio}` : 'Cooper Institute norms'}` : `${fInt(g.n)} ${SEXN[g.sex]}, ${g.age === 'all' ? 'all ages' : g.age}, ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg`));
         if (!L.recent) t.appendChild(el('div', 'hd-ts', `Last done ${fDateLong(parse(L.best.date))}, older than 12 months`));
         const c = el('span', `hd-chip ${L.percentile >= 50 ? 'g' : 'n'}`, `${L.best.weight_kg} kg × ${L.best.reps} on ${fDate(parse(L.best.date))}`);
         t.appendChild(c);
       } else {
         v.textContent = '—'; t.appendChild(v);
         const why = { no_sets: `No sets of ${L.titles.join(' or ')} with 1 to 10 reps`,
-                      no_profile: L.best ? `${f1(L.best.e1rm)} kg e1RM. Needs your sex and bodyweight to compare` : 'Needs your sex and bodyweight',
+                      no_profile: L.best ? `${f1(L.best.e1rm)} kg e1RM. Needs your sex, age and bodyweight to compare` : 'Needs your sex, age and bodyweight',
                       no_group: 'Too few competitors near your bodyweight' }[L.status];
         t.appendChild(el('div', 'hd-ts', why));
       }
@@ -1668,7 +1683,9 @@
     if (!ok.some((l) => l.lift === SLIFT)) SLIFT = ok[0].lift;
     segs($('st-dseg'), ok.map((l) => [l.lift, l.name]), SLIFT, (k) => { SLIFT = k; store.set('stlift', k); safe('st-dist', () => drawStDist(box)); });
     const L = ok.find((l) => l.lift === SLIFT), g = L.group;
-    $('st-dsub').textContent = `How estimated maxes spread among ${fInt(g.n)} raw ${SEXN[g.sex]}${g.age === 'all' ? '' : ` aged ${g.age}`} at ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg. Dashed: the median.`;
+    $('st-dsub').textContent = g.n == null
+      ? `How one-rep maxes spread among ${SEXN[g.sex]} aged ${g.age} at your bodyweight (${f1(g.bw_lo)} kg)${g.estimated ? ', estimated from bench press norms' : ''}. Dashed: the median.`
+      : `How estimated maxes spread among ${fInt(g.n)} raw ${SEXN[g.sex]}${g.age === 'all' ? '' : ` aged ${g.age}`} at ${f1(g.bw_lo)} to ${f1(g.bw_hi)} kg. Dashed: the median.`;
     // Density from the percentile curve: 10% of lifters over the kg span from p-5 to p+5,
     // then a moving average. A wide span evens out meet lifts clustering at round numbers.
     const c = L.curve, K = 5;

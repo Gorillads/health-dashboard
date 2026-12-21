@@ -1,6 +1,7 @@
-"""The Strength tab: your squat, bench press and deadlift compared with OpenPowerlifting raw
-lifters of your sex, age group and bodyweight, month by month, plus every other exercise
-measured against your own main lifts.
+"""The Strength tab: your squat, bench press and deadlift compared with the general population
+(Cooper Institute bench press norms, squat and deadlift estimated from them, see general.py)
+or with OpenPowerlifting raw competitors of your sex, age group and bodyweight, month by
+month, plus every other exercise measured against your own main lifts.
 
 Sources: Hevy sets (main lifts by the titles in [training] main_lifts), bodyweight from the
 weight trend (MacrosFirst, through daily_metric_resolved), sex and birth date from
@@ -13,7 +14,7 @@ import math
 import sqlite3
 from datetime import date, timedelta
 
-from healthdash.metrics import calc, load
+from healthdash.metrics import calc, general, load
 from healthdash.metrics.baseline import AGE_GROUPS, Baseline, age_group, default
 
 WINDOW_DAYS = 365          # "now" = best estimated max in the last 12 months
@@ -94,10 +95,16 @@ class Bodyweight:
         return (round(self.points[-1][1], 1), self.points[-1][0]) if self.points else (None, None)
 
 
-def check_overrides(sex: str | None, age: str | None, bw: float | None) -> None:
+REFS = ("general", "competitors")
+
+
+def check_overrides(ref: str, sex: str | None, age: str | None, bw: float | None) -> None:
+    if ref not in REFS:
+        raise StrengthError("ref must be general or competitors")
     if sex is not None and sex not in ("M", "F"):
         raise StrengthError("sex must be M or F")
-    if age is not None and age != "all" and age not in AGE_GROUPS:
+    ok_ages = general.AGE_BANDS if ref == "general" else (*AGE_GROUPS, "all")
+    if age is not None and age not in ok_ages:
         raise StrengthError("unknown age group")
     if bw is not None and (not math.isfinite(bw) or not 30 <= bw <= 250):
         raise StrengthError("bodyweight must be between 30 and 250 kg")
@@ -136,11 +143,12 @@ def balance(sets: list[dict], since: date, main_titles: set[str], ref: dict[str,
 
 def build(conn: sqlite3.Connection, cfg, today: date, sex: str | None = None,
           age: str | None = None, bw: float | None = None,
-          base: Baseline | None = None) -> dict:
-    """sex (M/F), age (an age group or "all") and bw (kg) override the profile and the
-    weight trend when given."""
-    check_overrides(sex, age, bw)
+          base: Baseline | None = None, ref: str = "general") -> dict:
+    """ref: "general" (Cooper norms) or "competitors" (OpenPowerlifting). sex (M/F), age (an
+    age group of that reference) and bw (kg) override the profile and the weight trend."""
+    check_overrides(ref, sex, age, bw)
     base = base or default()
+    gen = ref == "general"
     prof = cfg.profile
     birth = None
     if prof.birth_date:
@@ -153,17 +161,26 @@ def build(conn: sqlite3.Connection, cfg, today: date, sex: str | None = None,
     trend_bw, trend_date = weights.latest()
     bw_used = bw if bw is not None else trend_bw
 
-    def age_at(d: date) -> str:
+    def age_at(d: date) -> str | None:
         if age is not None:
             return age
-        return (age_group(calc.age_on(birth, d)) if birth else None) or "all"
+        years = calc.age_on(birth, d) if birth else None
+        if gen:
+            return general.band(years)
+        return age_group(years) or "all"
+
+    def compare(key: str, d: date, w: float, value: float) -> dict | None:
+        if gen:
+            a = age_at(d)
+            return general.compare(key, sex_used, a, w, value) if a else None
+        return base.compare(key, sex_used, age_at(d), w, value)
 
     def bw_at(d: date) -> float | None:
         return bw if bw is not None else weights.on(d)
 
     since = today - timedelta(days=WINDOW_DAYS)
     sets = working_sets(conn, today, cfg.training.e1rm_max_reps)
-    lifts, ref, main_titles = [], {}, set()
+    lifts, ref_kg, main_titles = [], {}, set()
     for name, titles in cfg.training.main_lifts.items():
         key = lift_key(name)
         main_titles |= set(titles)
@@ -177,22 +194,22 @@ def build(conn: sqlite3.Connection, cfg, today: date, sex: str | None = None,
             continue
         recent = top["date"] >= since
         if recent:
-            ref[key] = top["e1rm"]
+            ref_kg[key] = top["e1rm"]
         row.update(recent=recent, best={"date": top["date"].isoformat(), "title": top["title"],
                                         "weight_kg": top["weight_kg"], "reps": top["reps"],
                                         "e1rm": round(top["e1rm"], 1)},
                    x_bw=round(top["e1rm"] / bw_used, 2) if bw_used else None)
-        if not sex_used or not bw_used:
+        if not sex_used or not bw_used or (gen and not age_at(today)):
             lifts.append({**row, "status": "no_profile"})
             continue
-        cmp = base.compare(key, sex_used, age_at(today), bw_used, top["e1rm"])
+        cmp = compare(key, today, bw_used, top["e1rm"])
         if cmp is None:
             lifts.append({**row, "status": "no_group"})
             continue
         history = []
         for m in monthly_best(mine):
             mbw = bw_at(m["date"]) or bw_used
-            c = base.compare(key, sex_used, age_at(m["date"]), mbw, m["e1rm"])
+            c = compare(key, m["date"], mbw, m["e1rm"])
             if c:
                 history.append({"month": m["month"], "e1rm": round(m["e1rm"], 1), "bw": mbw,
                                 "age": c["group"]["age"], "percentile": c["percentile"]})
@@ -200,11 +217,12 @@ def build(conn: sqlite3.Connection, cfg, today: date, sex: str | None = None,
         cmp.pop("value", None)
         lifts.append({**row, "status": "ok", **cmp, "history": history})
 
-    needs = [k for k, v in (("sex", sex_used), ("bodyweight", bw_used)) if not v]
+    needs = [k for k, v in (("sex", sex_used), ("bodyweight", bw_used),
+                            ("age", age_at(today) if gen else "all")) if not v]
     return {
         "profile": {
             "sex": sex_used, "sex_source": "chosen" if sex else "settings" if sex_used else None,
-            "age": age_at(today),
+            "age": age_at(today) or "",
             "age_source": "chosen" if age else "birth date" if birth else None,
             "years": calc.age_on(birth, today) if birth else None,
             "bw": bw_used, "bw_source": "chosen" if bw is not None else
@@ -212,7 +230,8 @@ def build(conn: sqlite3.Connection, cfg, today: date, sex: str | None = None,
             "bw_date": trend_date.isoformat() if trend_date and bw is None else None,
         },
         "needs": needs, "since": since.isoformat(), "window_days": WINDOW_DAYS,
-        "age_groups": list(AGE_GROUPS), "lifts": lifts,
-        "balance": balance(sets, since, main_titles, ref, bw_used),
-        "min_sessions": MIN_SESSIONS, "baseline": base.about(),
+        "ref": ref, "age_groups": list(general.AGE_BANDS if gen else AGE_GROUPS),
+        "lifts": lifts,
+        "balance": balance(sets, since, main_titles, ref_kg, bw_used),
+        "min_sessions": MIN_SESSIONS, "baseline": base.about(), "general": general.ABOUT,
     }
