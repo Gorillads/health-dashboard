@@ -4,7 +4,7 @@ Security for a localhost-only app:
 - binds to 127.0.0.1 (see cli.serve)
 - TrustedHostMiddleware rejects other Host headers, which blocks DNS-rebinding pages from
   reading /api/dashboard through the user's browser
-- POST /api/sync requires the X-Healthdash header; a cross-site form or fetch cannot send it
+- POST /api/sync and PUT /api/settings require the X-Healthdash header; a cross-site form or fetch cannot send it
   without a CORS preflight, which this app never approves
 """
 
@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from healthdash import settings
 from healthdash.config import Config, get_secrets
 from healthdash.db import connect, migrate
 from healthdash.metrics import dashboard
@@ -103,13 +104,40 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
             period = f"w{week.isoformat()}"
         conn = db()
         try:
-            out = dashboard.build(conn, cfg, today(), period, start, end, cmp)
+            out = dashboard.build(conn, settings.effective(conn, cfg), today(), period,
+                                  start, end, cmp)
         except PeriodError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         finally:
             conn.close()
         out["google"] = google_state(cfg, auth["error"])
         return out
+
+    @app.get("/api/settings")
+    def get_settings():
+        conn = db()
+        try:
+            return settings.payload(conn, cfg)
+        finally:
+            conn.close()
+
+    @app.put("/api/settings")
+    def put_settings(body: dict,
+                     x_healthdash: str | None = Header(default=None)):
+        """Body: {"set": {key: value}, "reset": [key]}. Reset = use config.toml again."""
+        if x_healthdash != "1":
+            raise HTTPException(403, "missing X-Healthdash header")
+        set_, reset = body.get("set", {}), body.get("reset", [])
+        if not isinstance(set_, dict) or not isinstance(reset, list):
+            raise HTTPException(400, "expected {set: {...}, reset: [...]}")
+        conn = db()
+        try:
+            settings.save(conn, cfg, set_, [str(k) for k in reset])
+            return settings.payload(conn, cfg)
+        except settings.SettingsError as e:
+            raise HTTPException(400, str(e)) from None
+        finally:
+            conn.close()
 
     @app.get("/oauth/google/start")
     def google_start(request: Request):

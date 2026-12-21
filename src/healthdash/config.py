@@ -72,6 +72,9 @@ class Goals(BaseModel):
     sessions_per_week: int = 4
     # Goal weight; None or 0 = use the MacrosFirst plan's target weight.
     weight_kg: float | None = None
+    # Weekly weight change goal in % bodyweight (+ gain, - lose, 0 maintain).
+    # None = use the MacrosFirst plan's rate.
+    weight_rate_pct: float | None = None
     # Main lift name (as in [training.main_lifts]) -> e1RM goal in kg. 0 = no goal.
     strength_e1rm_kg: dict[str, float] = {}
 

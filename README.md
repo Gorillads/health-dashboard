@@ -180,15 +180,44 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 | Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
 | Compare, Recap | Placeholders for V3 and V4 |
 | Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
+| Settings | Goals, targets, profile, TDEE and training settings, edited in the app (see below) |
+
+### Settings tab
+
+Goals and most settings can be edited in the app under **Settings**, without opening
+`config.toml`:
+
+| Section | Settings |
+|---|---|
+| Weight goal | Goal weight; weekly change (use MacrosFirst plan, gain, lose or maintain, in % bodyweight per week); band width |
+| Weekly targets | Workouts per week; hard sets per muscle band; which muscles the volume check covers |
+| Main lifts and strength goals | Add, rename or remove lifts, pick the Hevy exercises each counts, set an e1RM goal |
+| Nutrition fallbacks | Calories and protein for days MacrosFirst has no target |
+| TDEE, Profile, Training details | Main TDEE method, kcal per kg, height, birth date, sex, activity factor, secondary muscle weight, e1RM rep limit |
+
+How it is stored:
+
+* `config.toml` stays the default. A value saved in the app goes into the `app_setting` table
+  in the local database and wins over the file, one setting at a time. It is included in the
+  database backups.
+* A changed setting shows "config.toml has: ..." with a **Use file value** link, which deletes
+  the saved value so the file applies again.
+* Saving a value equal to the file value stores nothing.
+* Secrets, paths and the time zone cannot be edited in the app. The server accepts only the
+  listed settings, checks each value's range, and saves all changes in one transaction or none.
+  Saving needs the same `X-Healthdash` header as Sync, so other websites cannot change them.
+* API: `GET /api/settings`, `PUT /api/settings` with `{"set": {key: value}, "reset": [key]}`.
 
 ### Goals
 
-Set in `config.toml` (copy the `[goals]` block from `config.example.toml`):
+Edit them under **Settings**, or in `config.toml` (copy the `[goals]` block from
+`config.example.toml`):
 
 ```toml
 [goals]
 sessions_per_week = 4    # weekly workout target
 weight_kg = 0            # goal weight; 0 = use the MacrosFirst plan's target weight
+# weight_rate_pct = 0.25 # weekly change, % bodyweight (+ gain, - lose); unset = plan
 
 [goals.strength_e1rm_kg] # e1RM goal per main lift; 0 = none
 "Squat" = 200
@@ -198,6 +227,7 @@ weight_kg = 0            # goal weight; 0 = use the MacrosFirst plan's target we
 
 | Goal | How it is worked out |
 |---|---|
+| Weekly change | Sets the weight-change band (rate +/- band width) the weight flag and Body charts use. Unset follows the MacrosFirst plan. |
 | Goal weight | Progress from the plan's start weight to the goal. The estimated date uses the trend change over the last 4 weeks; if that is under 20 g a week or moving away, no date is shown. |
 | This week | Protein on target and calories within 10% (logged days), workouts against `sessions_per_week`, tracked muscles inside `volume_band`. Early in a week (under 3 days) the previous week is shown. |
 | Strength | Current: best e1RM of the last 4 weeks. Weeks to go: a straight line through the last 12 weekly bests (needs 4 or more). |
@@ -286,6 +316,7 @@ weigh-ins it rests on. Today is left out (still being logged).
 ```
 src/healthdash/
   config.py            .env secrets + config.toml settings
+  settings.py          settings edited in the app (stored in the DB, override config.toml)
   logging_setup.py     logging with secret redaction
   cli.py               `hd` command
   db/                  connection, migrations (PRAGMA user_version), raw payload store

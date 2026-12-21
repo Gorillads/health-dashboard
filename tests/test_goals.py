@@ -30,7 +30,7 @@ def test_weight_goal_states_and_override():
     g = goals.weight_goal(down, {"target_weight_kg": 92}, None, END)
     assert g["status"] == "away" and g["eta"] is None
     g = goals.weight_goal(down, {"target_weight_kg": 92}, 80.0, END)    # config wins
-    assert g["source"] == "config.toml" and g["status"] == "on_track" and g["start_kg"] == 86.0
+    assert g["source"] == "your settings" and g["status"] == "on_track" and g["start_kg"] == 86.0
     assert goals.weight_goal(flat, {"target_weight_kg": 86.0}, None, END)["status"] == "reached"
     assert goals.weight_goal(flat, None, None, END) is None             # no goal anywhere
     assert goals.weight_goal([], {"target_weight_kg": 92}, None, END) is None

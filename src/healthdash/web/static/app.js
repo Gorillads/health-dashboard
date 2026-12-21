@@ -259,7 +259,7 @@
       sw.className = 'hd-sw'; sw.style.background = SERIES[i % 3]; s.append(sw, document.createTextNode(l)); return s;
     }));
     $('e1rm-note').textContent = D.e1rm_unmatched.length
-      ? `No Hevy exercise matched: ${D.e1rm_unmatched.join(', ')}. Set the titles under [training.main_lifts] in config.toml.` : '';
+      ? `No Hevy exercise matched: ${D.e1rm_unmatched.join(', ')}. Pick the exercises under Settings, Main lifts.` : '';
     const series = lifts.map((l, i) => ({ l, c: SERIES[i % 3], pts: D.e1rm[l].map((p) => ({ week: p.week, date: parse(p.week), v: p.e1rm_kg })) }))
       .filter((s) => s.pts.length);
     if (!series.length) return empty(el, 'No sessions of the main lifts in this range');
@@ -625,7 +625,7 @@
 
   // ---- period state ------------------------------------------------------------------
   // The period and comparison live in localStorage; the tab lives in the URL hash.
-  const TABS = ['overview', 'nutrition', 'body', 'training', 'recovery', 'compare', 'recap', 'data'];
+  const TABS = ['overview', 'nutrition', 'body', 'training', 'recovery', 'compare', 'recap', 'data', 'settings'];
   const PRESETS = [['week', 'This week'], ['4w', 'Last 4 weeks'], ['12w', 'Last 12 weeks'],
                    ['6m', 'Last 6 months'], ['12m', 'Last 12 months']];
   const store = {
@@ -910,7 +910,7 @@
   function drawGoals(D) {
     const G = D.goals, cols = [];
     const w = G.weight;
-    if (!w) cols.push(goalCol('Goal weight', [], 'No goal weight. Set one in MacrosFirst, or weight_kg under [goals] in config.toml.'));
+    if (!w) cols.push(goalCol('Goal weight', [], 'No goal weight. Set one under Settings, or in MacrosFirst.'));
     else {
       const g = (v) => `${v > 0 ? '+' : ''}${fInt(v * 1000)} g a week`;
       const note = {
@@ -930,7 +930,7 @@
       goalRow('Workouts', of(k.sessions, k.sessions_target), k.sessions_target ? k.sessions / k.sessions_target : 0),
       goalRow(`Muscles with ${DATA.volume.band[0]}–${DATA.volume.band[1]} hard sets`, of(k.muscles_in_band, k.muscles_tracked), k.muscles_tracked ? k.muscles_in_band / k.muscles_tracked : 0),
     ], `${k.logged_days} of ${k.days} days logged.${k.complete ? '' : ' The week is not over yet.'}`));
-    if (!G.strength.length) cols.push(goalCol('Strength goals (e1RM)', [], 'No strength goals yet. Add e1RM goals per main lift under [goals.strength_e1rm_kg] in config.toml.'));
+    if (!G.strength.length) cols.push(goalCol('Strength goals (e1RM)', [], 'No strength goals yet. Add an e1RM goal per main lift under Settings.'));
     else {
       cols.push(goalCol('Strength goals (e1RM)', G.strength.map((s) => {
         const txt = s.current_kg == null ? `no sessions in 4 weeks / ${fInt(s.goal_kg)} kg`
@@ -1024,6 +1024,7 @@
     S.tab = TABS.includes(t) ? t : 'overview';
     document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
     document.querySelectorAll('.hd-view').forEach((v) => { v.hidden = v.dataset.view !== S.tab; });
+    if (S.tab === 'settings') loadSettings();
     drawTab();
   }
   $('tabs').addEventListener('click', (e) => {
@@ -1080,6 +1081,216 @@
       await load(); btn.disabled = false;
     }
   });
+
+  // ---- settings tab ------------------------------------------------------------------
+  // GET /api/settings describes the fields; values saved here win over config.toml.
+  let SET = null, DRAFT = null, RESET = new Set(), LIFTS = [];
+  const LIFT_KEYS = ['training.main_lifts', 'goals.strength_e1rm_kg'];
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+  function setMsg(text, kind) { const m = $('set-msg'); m.textContent = text || ''; m.className = 'hd-set-msg' + (kind ? ' ' + kind : ''); }
+  function changedKeys() { return Object.keys(DRAFT).filter((k) => !same(DRAFT[k], SET.values[k])); }
+  function isDirty() { return SET && (changedKeys().length > 0 || RESET.size > 0); }
+  function refreshBar() {
+    const n = SET ? changedKeys().length + RESET.size : 0;
+    $('set-bar').hidden = !n;
+    $('set-dirty').textContent = n === 1 ? '1 unsaved change' : `${n} unsaved changes`;
+    document.querySelectorAll('.hd-set-row').forEach((r) => {
+      const keys = r.dataset.keys.split(',');
+      r.classList.toggle('changed', keys.some((k) => !same(DRAFT[k], SET.values[k]) || RESET.has(k)));
+    });
+  }
+  function put(key, v) { DRAFT[key] = v; RESET.delete(key); refreshBar(); }
+
+  function fileText(f, v) {
+    if (f.kind === 'lifts') return Object.keys(v || {}).join(', ') || 'none';
+    if (f.kind === 'muscles') return `${(v || []).length} muscles`;
+    if (f.kind === 'pair') return `${v[0]} to ${v[1]}`;
+    if (f.kind === 'rate') return v == null ? 'use plan' : `${v > 0 ? '+' : ''}${v} %`;
+    if (f.kind === 'select') { const o = f.options.find((x) => x[0] === v); return o ? o[1] : String(v); }
+    if (v == null || v === '' || (f.blank && !v)) return 'blank';
+    return `${v}${f.unit ? ' ' + f.unit : ''}`;
+  }
+  function numInput(f, v, onChange, extra) {
+    const i = el('input', 'hd-in'); i.type = 'number'; i.inputMode = 'decimal';
+    i.min = f.min; i.max = f.max; i.step = f.step || 'any';
+    i.value = v == null ? '' : v;
+    i.setAttribute('aria-label', extra || f.label);
+    i.addEventListener('input', () => onChange(i.value === '' ? null : Number(i.value)));
+    return i;
+  }
+
+  function rateWidget(f, c) {
+    const v = DRAFT[f.key], P = SET.plan, kg = SET.weight_kg;
+    const dir = el('select', 'hd-select'); dir.setAttribute('aria-label', 'Direction');
+    const planTxt = P && P.weight_goal ? `Use MacrosFirst plan (${P.weight_goal}${P.weekly_rate_pct != null && P.weight_goal !== 'maintain' ? ` ${P.weekly_rate_pct} %` : ''})` : 'Use MacrosFirst plan';
+    [['plan', planTxt], ['gain', 'Gain'], ['lose', 'Lose'], ['maintain', 'Maintain']].forEach(([a, b]) => { const o = el('option', null, b); o.value = a; dir.appendChild(o); });
+    dir.value = v == null ? 'plan' : v > 0 ? 'gain' : v < 0 ? 'lose' : 'maintain';
+    const num = numInput(f, v == null || v === 0 ? '' : Math.abs(v), () => apply(), 'Rate, % bodyweight per week');
+    num.placeholder = '0.25';
+    const unit = el('span', 'hd-unit', f.unit);
+    const hint = el('span', 'hd-set-h');
+    function apply() {
+      const d = dir.value, r = num.value === '' ? null : Math.abs(Number(num.value));
+      num.disabled = d === 'plan' || d === 'maintain';
+      let out = d === 'plan' ? null : d === 'maintain' ? 0 : (r == null ? (d === 'gain' ? 0.25 : -0.5) : (d === 'gain' ? r : -r));
+      if (d !== 'plan' && d !== 'maintain' && r == null) num.value = Math.abs(out);
+      hint.textContent = out && kg ? `About ${out > 0 ? '+' : '−'}${fInt(Math.abs(out) / 100 * kg * 1000)} g a week at ${f1(kg)} kg.` : '';
+      put(f.key, out);
+    }
+    dir.addEventListener('change', apply);
+    num.disabled = dir.value === 'plan' || dir.value === 'maintain';
+    hint.textContent = v && kg ? `About ${v > 0 ? '+' : '−'}${fInt(Math.abs(v) / 100 * kg * 1000)} g a week at ${f1(kg)} kg.` : '';
+    c.append(dir, num, unit, hint);
+  }
+
+  function musclesWidget(f, c) {
+    const box = el('div', 'hd-checks');
+    const all = [...new Set([...SET.options.muscles, ...DRAFT[f.key]])].sort();
+    all.forEach((m) => {
+      const l = el('label'); const i = el('input'); i.type = 'checkbox'; i.checked = DRAFT[f.key].includes(m);
+      i.addEventListener('change', () => {
+        const s = new Set(DRAFT[f.key]); if (i.checked) s.add(m); else s.delete(m);
+        put(f.key, [...s].sort());
+      });
+      l.append(i, document.createTextNode(m.replace(/_/g, ' '))); box.appendChild(l);
+    });
+    c.appendChild(box);
+  }
+
+  function liftsFromDraft() {
+    const g = DRAFT['goals.strength_e1rm_kg'] || {};
+    LIFTS = Object.entries(DRAFT['training.main_lifts'] || {}).map(([name, titles]) => ({ name, titles: [...titles], goal: g[name] || null }));
+  }
+  function pushLifts() {
+    const lifts = {}, goals = {};
+    LIFTS.forEach((l) => {
+      const n = l.name.trim(); if (!n) return;
+      lifts[n] = l.titles; if (l.goal) goals[n] = l.goal;
+    });
+    DRAFT['training.main_lifts'] = lifts; DRAFT['goals.strength_e1rm_kg'] = goals;
+    LIFT_KEYS.forEach((k) => RESET.delete(k));
+    refreshBar();
+  }
+  function liftsWidget(f, c) {
+    const box = el('div', 'hd-lifts');
+    let dl = $('set-ex');
+    if (!dl) { dl = el('datalist'); dl.id = 'set-ex'; document.body.appendChild(dl); }
+    dl.replaceChildren(...SET.options.exercises.map((x) => { const o = el('option'); o.value = x.title; o.label = `${x.workouts} workouts`; return o; }));
+    function draw() {
+      box.replaceChildren(...LIFTS.map((l, idx) => {
+        const card = el('div', 'hd-lift'), top = el('div', 'hd-lift-top');
+        const name = el('input', 'hd-in wide'); name.value = l.name; name.placeholder = 'Lift name'; name.setAttribute('aria-label', 'Lift name');
+        name.addEventListener('input', () => { l.name = name.value; pushLifts(); });
+        const goal = numInput({ min: 1, max: 1000, step: 2.5, label: `${l.name} e1RM goal` }, l.goal, (v) => { l.goal = v; pushLifts(); });
+        goal.placeholder = 'no goal';
+        const rm = el('button', 'hd-btn', 'Remove'); rm.type = 'button';
+        rm.addEventListener('click', () => { LIFTS.splice(idx, 1); pushLifts(); draw(); });
+        top.append(name, el('span', 'hd-unit', 'goal'), goal, el('span', 'hd-unit', 'kg e1RM'), rm);
+        const chips = el('div', 'hd-xchips');
+        l.titles.forEach((t, ti) => {
+          const ch = el('span', 'hd-xchip', t); const x = el('button', null, '×'); x.type = 'button';
+          x.setAttribute('aria-label', `Remove ${t}`);
+          x.addEventListener('click', () => { l.titles.splice(ti, 1); pushLifts(); draw(); });
+          ch.appendChild(x); chips.appendChild(ch);
+        });
+        const add = el('input', 'hd-in wide'); add.setAttribute('list', 'set-ex'); add.placeholder = 'Add Hevy exercise…';
+        add.setAttribute('aria-label', `Add a Hevy exercise to ${l.name || 'this lift'}`);
+        const take = () => { const t = add.value.trim(); if (t && !l.titles.includes(t)) { l.titles.push(t); pushLifts(); draw(); } else add.value = ''; };
+        add.addEventListener('change', take);
+        add.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); take(); } });
+        chips.appendChild(add);
+        if (!l.titles.length) chips.appendChild(el('span', 'hd-set-h', 'Add at least one exercise.'));
+        card.append(top, chips); return card;
+      }));
+      const more = el('button', 'hd-btn', 'Add lift'); more.type = 'button';
+      more.disabled = LIFTS.length >= 12;
+      more.addEventListener('click', () => { LIFTS.push({ name: '', titles: [], goal: null }); draw(); box.querySelector('.hd-lift:last-of-type input').focus(); });
+      box.appendChild(more);
+    }
+    liftsFromDraft(); draw();
+    c.appendChild(box);
+  }
+
+  function fieldRow(f) {
+    const keys = f.kind === 'lifts' ? LIFT_KEYS : [f.key];
+    const row = el('div', 'hd-set-row'); row.dataset.keys = keys.join(',');
+    const lab = el('div'); lab.appendChild(el('div', 'hd-set-l', f.label));
+    if (f.help) lab.appendChild(el('p', 'hd-set-h', f.help));
+    const c = el('div', 'hd-set-c'), v = DRAFT[f.key];
+    if (f.kind === 'number') {
+      const shown = f.blank && !v ? null : v;
+      const i = numInput(f, shown, (x) => put(f.key, x == null && !f.blank ? SET.values[f.key] : x));
+      if (f.key === 'goals.weight_kg' && SET.plan && SET.plan.target_weight_kg) i.placeholder = `plan: ${f1(SET.plan.target_weight_kg)}`;
+      c.appendChild(i); if (f.unit) c.appendChild(el('span', 'hd-unit', f.unit));
+    } else if (f.kind === 'pair') {
+      const a = numInput(f, v[0], (x) => put(f.key, [x, DRAFT[f.key][1]]), `${f.label}, low`);
+      const b = numInput(f, v[1], (x) => put(f.key, [DRAFT[f.key][0], x]), `${f.label}, high`);
+      c.append(a, el('span', 'hd-unit', 'to'), b, el('span', 'hd-unit', f.unit));
+    } else if (f.kind === 'select') {
+      const s = el('select', 'hd-select'); s.setAttribute('aria-label', f.label);
+      f.options.forEach(([a, b]) => { const o = el('option', null, b); o.value = a; s.appendChild(o); });
+      s.value = v; s.addEventListener('change', () => put(f.key, s.value)); c.appendChild(s);
+    } else if (f.kind === 'date') {
+      const i = el('input', 'hd-in wide'); i.type = 'date'; i.value = v || ''; i.max = fIso(new Date());
+      i.setAttribute('aria-label', f.label); i.addEventListener('change', () => put(f.key, i.value)); c.appendChild(i);
+    } else if (f.kind === 'rate') rateWidget(f, c);
+    else if (f.kind === 'muscles') musclesWidget(f, c);
+    else if (f.kind === 'lifts') liftsWidget(f, c);
+    const over = keys.filter((k) => SET.overridden.includes(k));
+    if (over.length) {
+      const o = el('div', 'hd-set-o');
+      o.appendChild(el('span', null, `Saved in the app. config.toml has: ${fileText(f, SET.file[f.key])}.`));
+      const b = el('button', null, 'Use file value'); b.type = 'button';
+      b.addEventListener('click', () => {
+        keys.forEach((k) => { DRAFT[k] = clone(SET.file[k]); RESET.add(k); });
+        drawSettings(true);
+      });
+      o.appendChild(b); c.appendChild(o);
+    }
+    row.append(lab, c);
+    return row;
+  }
+
+  function drawSettings(keepDraft) {
+    if (!SET) return;
+    if (!keepDraft) { DRAFT = clone(SET.values); RESET = new Set(); }
+    const cards = SET.sections.map((s) => {
+      const card = el('div', 'hd-card'); card.appendChild(el('h2', null, s.title));
+      s.fields.filter((f) => f.kind !== 'hidden').forEach((f) => card.appendChild(fieldRow(f)));
+      return card;
+    });
+    $('set-form').replaceChildren(...cards);
+    refreshBar();
+  }
+
+  async function loadSettings() {
+    if (SET && isDirty()) return;
+    try {
+      const r = await fetch('/api/settings');
+      const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+      SET = body; drawSettings(false);
+    } catch (e) { setMsg(`Could not load settings: ${e.message}`, 'b'); }
+  }
+
+  $('set-discard').addEventListener('click', () => { drawSettings(false); setMsg(''); });
+  $('set-save').addEventListener('click', async () => {
+    const btn = $('set-save');
+    const set = {}; changedKeys().filter((k) => !RESET.has(k)).forEach((k) => { set[k] = DRAFT[k]; });
+    btn.disabled = true; setMsg('Saving…');
+    try {
+      const r = await fetch('/api/settings', { method: 'PUT', headers: { 'X-Healthdash': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ set, reset: [...RESET] }) });
+      const body = await r.json();
+      if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${r.status}`);
+      SET = body; drawSettings(false); setMsg('Saved. The dashboard now uses these values.', 'g');
+      load();
+    } catch (e) { setMsg(`Not saved: ${e.message.replace(/^Not saved: /, '')}`, 'b'); } finally { btn.disabled = false; }
+  });
+  window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
 
   let rt = null;
   window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(drawTab, 150); });

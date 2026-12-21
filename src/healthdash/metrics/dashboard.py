@@ -17,12 +17,15 @@ WEEKDAY_MIN_DAYS = 56
 def weight_band(plan: dict | None, cfg: Config) -> tuple[tuple[float, float], str]:
     """Target band for weekly weight change, % bodyweight/week, and where it came from."""
     tol = cfg.targets.weight_rate_tolerance_pct
+    if cfg.goals.weight_rate_pct is not None:
+        r = cfg.goals.weight_rate_pct
+        return (round(r - tol, 3), round(r + tol, 3)), "your settings"
     if plan and plan.get("weekly_rate_pct") is not None and plan.get("weight_goal"):
         sign = {"gain": 1, "lose": -1, "maintain": 0}.get(plan["weight_goal"], 1)
         r = sign * plan["weekly_rate_pct"]
         return (round(r - tol, 3), round(r + tol, 3)), "MacrosFirst plan"
     lo, hi = cfg.targets.weekly_weight_rate_pct
-    return (lo, hi), "config.toml"
+    return (lo, hi), "config.toml [targets]"
 
 
 def wearable_note(windows: list[dict]) -> str:

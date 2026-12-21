@@ -33,12 +33,12 @@ def _trend_on(days: Sequence[dict], d: date) -> float | None:
 def weight_goal(days: Sequence[dict], plan: dict | None, goal_kg: float | None,
                 end: date) -> dict | None:
     """Progress from the plan's start weight to the goal weight, and an ETA at the 4-week
-    rate. goal_kg (config) overrides the MacrosFirst plan target. None if there is no goal."""
+    rate. goal_kg (settings) overrides the MacrosFirst plan target. None if there is no goal."""
     target = goal_kg or (plan or {}).get("target_weight_kg")
     current = _trend_on(days, end)
     if not target or current is None:
         return None
-    source = "config.toml" if goal_kg else "MacrosFirst plan"
+    source = "your settings" if goal_kg else "MacrosFirst plan"
     start_kg = (plan or {}).get("start_weight_kg") if not goal_kg else None
     if not start_kg:
         start_kg = next((d["trend_kg"] for d in days if d.get("trend_kg")), current)

@@ -1,4 +1,6 @@
 # Copy to config.toml (git-ignored) and adjust. Non-secret settings only.
+# Goals, targets, profile, TDEE and training settings can also be edited in the app
+# (Settings tab). App edits are stored in the database and win over this file.
 
 timezone = "Europe/Copenhagen"   # used to assign workouts and measurements to a local date
 
@@ -41,6 +43,7 @@ tracked_muscles = ["chest", "lats", "upper_back", "shoulders", "biceps", "tricep
 [goals]
 sessions_per_week = 4    # weekly workout target on the Overview
 weight_kg = 0            # goal weight; 0 = use the MacrosFirst plan's target weight
+# weight_rate_pct = 0.25 # weekly change, % bodyweight (+ gain, - lose); unset = MacrosFirst plan
 
 [goals.strength_e1rm_kg] # e1RM goal per main lift (names as in [training.main_lifts]); 0 = none
 "Squat" = 0
