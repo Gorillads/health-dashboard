@@ -15,6 +15,8 @@ optional (backup data only).
 | M2b | Health Connect via the HC Webhook app (optional: backup steps, sleep, HR) | on hold |
 | M3 | Dashboard v1 with rule flags, multi-method TDEE | done |
 | M4 | Google Health adapter (steps, calories burned, resting HR, HRV, sleep) | done, needs a check on real data |
+| V1 | Redesign: tabs, period picker, compare-to, week strip, tiles with sparklines | done |
+| V2-V5 | Overview timeline and goals; Compare tab; Recap; correlations | planned |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -120,7 +122,7 @@ The client is read-only on purpose. The API can also change goals and plans, and
 plan's targets would switch an Autopilot plan to Manual. Spec:
 https://my.macrosfirst.com/openapi.json.
 
-## Dashboard (M3)
+## Dashboard
 
 ```powershell
 uv run hd serve
@@ -134,38 +136,53 @@ Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--po
 * **Sync now** runs every source that has a key in `.env`. Only one sync runs at a time.
 * d3 is stored in the repo (`web/static/vendor`), so the page works offline.
 * The page reads only from the local database; it never calls Hevy or MacrosFirst itself.
+* The font (Hanken Grotesk, SIL Open Font License) is stored in the repo too.
 
-| Panel | Shows |
+### Period, comparison and week strip
+
+The top bar sets one period for the whole page:
+
+| Choice | Covers |
 |---|---|
-| Rule flags | Calories, protein, weight rate, strength progress, weekly volume; complete days only |
-| Bodyweight | Daily weigh-ins and the smoothed trend, last 120 days |
-| Calories vs TDEE | Weekly average intake against the primary TDEE estimate and the MacrosFirst target |
-| Weekly weight change | Trend change per week as % of bodyweight, with the target band |
-| TDEE by method | See below |
-| Hard sets per muscle | Last full week, against `volume_band` in `config.toml` |
-| Estimated 1RM | Best weekly e1RM for `[training.main_lifts]` |
-| Macros per week | Protein, carbs and fat as kcal, stacked, against the calorie target |
-| Protein per kg | Daily g/kg of trend weight, 7-day average and target |
-| Calories by weekday | Average intake per weekday over the last 8 weeks, against target |
-| Fiber and water | Weekly averages |
-| Logging consistency | Days per week with food logged, a weigh-in and a workout (16 weeks) |
-| Sessions per week | Workouts per week, with duration and sets on hover (26 weeks) |
-| Weekly tonnage | kg × reps over working sets (26 weeks) |
-| Hard sets heatmap | Sets per muscle per week for 12 weeks; out-of-band cells outlined |
-| Rep ranges | Working sets in 1-5, 6-10, 11-15 and 16+ reps (12 weeks) |
-| Recent PRs | New best e1RM per exercise in the last 8 weeks |
-| Body measurements | Hevy measurements other than weight, one small chart each |
-| Steps, Sleep | Weekly averages from Google Health |
-| Resting heart rate and HRV | Daily values and 7-day averages, last 120 days |
-| Data sources | Last successful sync and last error per stream |
+| This week | Monday to today |
+| Last 4 / 12 weeks, 6 / 12 months | The last 28 / 84 / 182 / 365 days up to today |
+| 2026, 2025, ... | That calendar year (this year up to today) |
+| All data | From the first data point |
+| Custom dates | Any range; pick both dates |
+| A week in the strip | Click a week under the top bar; click it again to go back |
 
-The bodyweight chart has a 120 d / 1 y / All switch.
+**Compare to** sets what the changes on the Overview tiles are measured against: the previous
+period of the same length, the same period 52 weeks earlier (so weekdays line up), or nothing.
+Green and red follow whether more is better (protein, steps, sleep) or worse (resting heart
+rate). Weight and calories are neutral and shown in grey.
 
-**Week picker.** Under the title, choose any past week (or step with ‹ ›). The whole page then
-shows what it would have shown at the end of that Sunday: KPIs, rule flags, hard sets, PRs and
-every chart stop at that week, and later data is left out. "Back to this week" returns to the
-live view. The chosen week is kept in the address (`#week=2026-11-23`), so reload and the
-browser's back button work. API: `GET /api/dashboard?week=YYYY-MM-DD`.
+For a past period, everything is computed as it stood at the end of that period: rule flags,
+TDEE, PRs and charts leave out anything later. The week strip always runs to today (orange:
+trained, blue: food logged).
+
+Charts show at least 12 weeks so short periods still have context; the Overview tiles cover
+exactly the period. The period and comparison are remembered in the browser; the tab is in the
+address (`#nutrition`), so reload and the back button work.
+
+API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, `6m`, `12m`,
+`all`, `y2026`, `w2026-11-16` (the week holding that date) or `custom` with `start` and `end`
+(YYYY-MM-DD). `cmp` is `prev`, `yoy` or `none`. Older `?week=YYYY-MM-DD` links still work.
+
+### Tabs
+
+| Tab | Shows |
+|---|---|
+| Overview | Headline, 16 tiles (value, change vs the comparison, weekly sparkline), rule flags |
+| Nutrition | Calories vs TDEE, macros, protein per kg, calories by weekday, fiber and water, TDEE by method, logging consistency |
+| Body | Bodyweight and trend, weekly weight change against the band, Hevy body measurements |
+| Training | Sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
+| Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
+| Compare, Recap | Placeholders for V3 and V4 |
+| Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
+
+Tile notes: averages use only days with data (an unlogged day is unknown, not zero). Steps
+and calories burned use days the watch was worn (1,000+ steps). Rule flags always use the last
+7 complete days before the period ends.
 
 ## Google Health (M4)
 

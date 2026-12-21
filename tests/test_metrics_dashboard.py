@@ -92,20 +92,14 @@ def test_build_training_extras(conn):
 
 
 
-def test_view_week_normalises_and_rejects_current_or_future():
-    assert dashboard.view_week(None, TODAY) is None
-    assert dashboard.view_week(date(2026, 11, 26), TODAY) == date(2026, 11, 23)  # Thu -> Mon
-    assert dashboard.view_week(date(2026, 12, 7), TODAY) is None                 # this week
-    assert dashboard.view_week(date(2027, 1, 4), TODAY) is None                  # future
-
-
 def test_build_past_week_reads_nothing_later(conn):
     seed(conn)
     live = dashboard.build(conn, Config(), TODAY)
-    past = dashboard.build(conn, Config(), TODAY, date(2026, 11, 18))  # a Wednesday
-    assert past["view"] == {"week": "2026-11-16", "this_week": "2026-12-07",
-                            "first_week": "2026-09-28"}
-    assert live["view"]["week"] is None
+    past = dashboard.build(conn, Config(), TODAY, "w2026-11-18")  # a Wednesday
+    p = past["period"]
+    assert (p["name"], p["start"], p["end"], p["live"]) == (
+        "w2026-11-16", "2026-11-16", "2026-11-22", False)
+    assert live["period"]["live"] and live["period"]["name"] == "12w"
     assert past["today"] == "2026-12-08"
     # data ends on that Sunday, and Sunday's intake counts (the day is over)
     assert past["daily"][-1]["date"] == "2026-11-22" and past["daily"][-1]["kcal_in"] == 3000
@@ -117,3 +111,26 @@ def test_build_past_week_reads_nothing_later(conn):
     assert len(past["e1rm"]["Squat"]) < len(live["e1rm"]["Squat"])
     assert all(p["date"] <= "2026-11-22" for p in past["training"]["prs"])
     assert all(w["week"] <= "2026-11-16" for w in past["e1rm"]["Squat"])
+
+
+def test_build_period_block(conn):
+    seed(conn)
+    out = dashboard.build(conn, Config(), TODAY, "4w", compare="prev")
+    p = out["period"]
+    assert (p["start"], p["end"]) == ("2026-11-11", "2026-12-08")
+    assert p["compare"] == {"start": "2026-10-14", "end": "2026-11-10"}
+    st, cs = p["stats"], p["compare_stats"]
+    assert st["kcal"] == 3000 and st["logged_days"] == 27      # today is partial
+    assert st["sessions"] == 4 and st["working_sets"] == 16
+    assert st["prs"] == 4 and cs["prs"] == 1                     # baseline on 2 Oct is no PR
+    assert st["protein_hit_days"] == 0 and st["kcal_in_band_days"] == 27
+    assert st["weight_change_kg"] > 0
+    assert [s["start"] for s in p["sparks"]][:2] == ["2026-11-11", "2026-11-16"]
+    assert len(p["strip"]) == 52 and p["strip"][-1]["week"] == "2026-12-07"
+    assert p["years"] == [2026] and p["first_date"] == "2026-09-29"
+    # charts keep 12 weeks of context even for a 4-week period
+    assert p["chart_start"] == "2026-09-21" and out["weekly"][0]["week"] == "2026-09-28"
+    none = dashboard.build(conn, Config(), TODAY, "4w", compare="none")["period"]
+    assert none["compare"] is None and none["compare_stats"] is None
+    # a year-ago comparison before the first data point is left out
+    assert dashboard.build(conn, Config(), TODAY, "4w", compare="yoy")["period"]["compare"] is None

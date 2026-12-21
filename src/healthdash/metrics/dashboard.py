@@ -7,16 +7,11 @@ from datetime import UTC, date, datetime, timedelta
 from statistics import mean
 
 from healthdash.config import Config
-from healthdash.metrics import calc, load
+from healthdash.metrics import calc, load, period
 
-DAILY_DAYS = 120
-WEEKS = 16
-E1RM_WEEKS = 26
-VOLUME_WEEKS = 12
-TRAINING_WEEKS = 26
-REP_RANGE_WEEKS = 12
-PR_WEEKS = 8
-PR_MAX = 12
+E1RM_WEEKS = 26      # the e1RM chart shows at least this many weeks
+PR_MAX = 25          # newest PRs listed for the period
+WEEKDAY_MIN_DAYS = 56
 
 
 def weight_band(plan: dict | None, cfg: Config) -> tuple[tuple[float, float], str]:
@@ -37,31 +32,26 @@ def wearable_note(windows: list[dict]) -> str:
             f"({calc.WORN_MIN_STEPS:,}+ steps), shown when worn at least half the days")
 
 
-def view_week(requested: date | None, today: date) -> date | None:
-    """Monday of a past week to view, or None for the live view (this week)."""
-    if requested is None:
-        return None
-    wk = calc.monday(requested)
-    return wk if wk < calc.monday(today) else None
-
-
 def build(conn: sqlite3.Connection, cfg: Config, today: date,
-          week: date | None = None) -> dict:
-    """The dashboard as of `today` (live), or as of the end of a past `week` (its Monday):
-    then everything is computed as if today were the Monday after, and nothing later is read.
+          period_name: str | None = None, start: date | None = None,
+          end: date | None = None, compare: str = "prev") -> dict:
+    """The dashboard for a period (see period.resolve). Everything is computed as it stood
+    at the end of the period: nothing dated later is read, except the week strip, which
+    always runs to today. Charts show at least period.MIN_CHART_WEEKS weeks for context.
     """
     real_today = today
-    week = view_week(week, today)
-    if week is not None:
-        today = week + timedelta(days=7)
-        until = today
-        days = load.daily(conn, today - timedelta(days=1), partial_today=False)
-    else:
-        until = today + timedelta(days=1)
-        days = load.daily(conn, today)
+    first = load.first_date(conn)
+    name, p_start, p_end = period.resolve(period_name, today, first, start, end)
+    cmp_range = period.compare_range(p_start, p_end, compare)
+    all_days = load.daily(conn, today)
+    days = [d for d in all_days if d["date"] <= p_end]
+    live = p_end >= today
+    today = today if live else p_end + timedelta(days=1)   # the "as of" day
+    until = p_end + timedelta(days=1)
+    cs = period.chart_start(p_start, p_end)
     complete = [d for d in days if d["date"] < today]
     last7 = complete[-7:]
-    weeks = calc.weekly(days, today)
+    weeks = [w for w in calc.weekly(days, today) if w["week"] >= cs.isoformat()]
     plan = load.plan(conn)
     band, band_source = weight_band(plan, cfg)
 
@@ -76,29 +66,28 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
     primary = {"trend_slope": pw["trend_slope"], "endpoints": pw["endpoints"],
                "formula": formula, "wearable": pw["wearable"]}.get(method)
     history = []
-    for wk in weeks[-WEEKS:]:
-        end = date.fromisoformat(wk["week"]) + timedelta(days=6)
-        upto = [d for d in complete if d["date"] <= end]
+    for wk in weeks:
+        wk_end = date.fromisoformat(wk["week"]) + timedelta(days=6)
+        upto = [d for d in complete if d["date"] <= wk_end]
         if len(upto) >= primary_window:
             t = calc.tdee_window(upto, primary_window, cfg.tdee.kcal_per_kg)
             history.append({"week": wk["week"], "tdee": t.get(method, t["trend_slope"]),
                             "intake_avg": t["intake_avg"], "quality": t["quality"]})
 
     # ---- training ----------------------------------------------------------------------
-    vol_since = calc.monday(today) - timedelta(weeks=VOLUME_WEEKS)
-    vol = load.volume_by_week(conn, vol_since, cfg.training.secondary_muscle_weight, until)
+    vol = load.volume_by_week(conn, cs, cfg.training.secondary_muscle_weight, until)
     last_complete_week = (calc.monday(today) - timedelta(weeks=1)).isoformat()
     e1rm = load.e1rm_by_week(conn, cfg.training.main_lifts,
-                             calc.monday(today) - timedelta(weeks=E1RM_WEEKS),
+                             min(cs, calc.monday(today) - timedelta(weeks=E1RM_WEEKS)),
                              cfg.training.e1rm_max_reps, until)
-    sess = load.sessions(conn, calc.monday(today) - timedelta(weeks=TRAINING_WEEKS), until)
-    last_train_week = week if week is not None else calc.monday(today)
-    reps_since = calc.monday(today) - timedelta(weeks=REP_RANGE_WEEKS)
-    pr_since = (today - timedelta(weeks=PR_WEEKS)).isoformat()
-    prs = [p for p in calc.pr_events(load.lift_sets(conn, until), cfg.training.e1rm_max_reps)
-           if p["date"] >= pr_since][::-1][:PR_MAX]
+    all_sess = load.sessions(conn, date(1900, 1, 1))
+    sess = [s for s in all_sess if s["date"] < until]
+    last_train_week = calc.monday(p_end)
+    n_train_weeks = (last_train_week - cs).days // 7 + 1
+    all_prs = calc.pr_events(load.lift_sets(conn, until), cfg.training.e1rm_max_reps)
+    in_period = [p for p in all_prs if p_start.isoformat() <= p["date"] <= p_end.isoformat()]
+    prs = in_period[::-1][:PR_MAX]
     known = load.exercise_titles(conn)
-    first = load.first_date(conn)
     unmatched = [lift for lift, titles in cfg.training.main_lifts.items()
                  if not set(titles) & known]
 
@@ -127,6 +116,24 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
                          cfg.training.volume_band),
     ]
 
+    kw = {"kcal_per_kg": cfg.tdee.kcal_per_kg, "tdee_days": primary_window,
+          "tdee_method": method}
+    cmp_ok = cmp_range is not None and first is not None and cmp_range[1] >= first
+    period_block = {
+        "name": name, "start": p_start.isoformat(), "end": p_end.isoformat(),
+        "live": live, "compare_mode": compare,
+        "compare": {"start": cmp_range[0].isoformat(), "end": cmp_range[1].isoformat()}
+        if cmp_ok else None,
+        "stats": period.stats(days, all_sess, all_prs, p_start, p_end, **kw),
+        "compare_stats": period.stats(days, all_sess, all_prs, *cmp_range, **kw)
+        if cmp_ok else None,
+        "sparks": period.sparks(days, all_sess, all_prs, p_start, p_end, **kw),
+        "chart_start": cs.isoformat(),
+        "first_date": first.isoformat() if first else None,
+        "years": list(range(first.year, real_today.year + 1)) if first else [],
+        "strip": period.strip(all_days, all_sess, real_today),
+    }
+
     def iso(d):
         return {**d, "date": d["date"].isoformat()}
     return {
@@ -134,10 +141,11 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
         "today": real_today.isoformat(),
         "kpi": kpi,
         "flags": flags,
-        "daily": [iso(d) for d in days],
-        "daily_default_days": DAILY_DAYS,
-        "weekday": calc.weekday_intake(complete),
-        "weekly": weeks[-WEEKS:],
+        "daily": [iso(d) for d in days if d["date"] >= cs],
+        "weekday": calc.weekday_intake(
+            [d for d in complete if d["date"] >= min(p_start, today - timedelta(days=WEEKDAY_MIN_DAYS))],
+            n_weeks=10_000),
+        "weekly": weeks,
         "tdee": {"windows": windows, "formula": formula, "formula_note": formula_note,
                  "wearable_note": wearable_note(windows),
                  "primary_method": method, "primary_window": primary_window,
@@ -148,15 +156,12 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
         "e1rm": {lift: [{"week": w, "e1rm_kg": v} for w, v in rows]
                  for lift, rows in e1rm.items()},
         "e1rm_unmatched": unmatched,
-        "training": {"weeks": calc.training_weeks(sess, today, TRAINING_WEEKS,
+        "training": {"weeks": calc.training_weeks(sess, today, n_train_weeks,
                                                   last_train_week),
-                     "rep_ranges": load.rep_ranges(conn, reps_since, until),
-                     "rep_range_weeks": REP_RANGE_WEEKS,
-                     "prs": prs, "pr_weeks": PR_WEEKS},
+                     "rep_ranges": load.rep_ranges(conn, p_start, until),
+                     "prs": prs, "prs_in_period": len(in_period)},
         "measurements": load.measurements(conn, until),
-        "view": {"week": week.isoformat() if week else None,
-                 "this_week": calc.monday(real_today).isoformat(),
-                 "first_week": calc.monday(first).isoformat() if first else None},
+        "period": period_block,
         "plan": plan,
         "weight_band": {"pct": list(band), "source": band_source},
         "sync": load.sync_state(conn),

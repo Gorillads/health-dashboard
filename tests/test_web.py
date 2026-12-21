@@ -63,10 +63,15 @@ def test_no_api_docs_exposed(cfg):
     assert c.get("/docs").status_code == 404 and c.get("/openapi.json").status_code == 404
 
 
-def test_dashboard_week_parameter(cfg):
+def test_dashboard_period_parameters(cfg):
     c = client(cfg)
-    assert c.get("/api/dashboard?week=2026-11-18").json()["view"]["week"] == "2026-11-16"
-    assert c.get("/api/dashboard").json()["view"]["week"] is None
+    assert c.get("/api/dashboard").json()["period"]["name"] == "12w"
+    r = c.get("/api/dashboard?week=2026-11-18").json()["period"]      # older links still work
+    assert r["name"] == "w2026-11-16" and not r["live"]
+    r = c.get("/api/dashboard?period=custom&start=2026-11-30&end=2026-11-01&cmp=yoy").json()
+    assert (r["period"]["start"], r["period"]["end"]) == ("2026-11-01", "2026-11-30")
+    assert c.get("/api/dashboard?period=nope").status_code == 400
+    assert c.get("/api/dashboard?period=4w&cmp=nope").status_code == 400
     assert c.get("/api/dashboard?week=not-a-date").status_code == 422
 
 

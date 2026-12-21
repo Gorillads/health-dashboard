@@ -25,6 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from healthdash.config import Config, get_secrets
 from healthdash.db import connect, migrate
 from healthdash.metrics import dashboard
+from healthdash.metrics.period import PeriodError
 
 log = logging.getLogger(__name__)
 STATIC = Path(__file__).parent / "static"
@@ -92,11 +93,19 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         return conn
 
     @app.get("/api/dashboard")
-    def get_dashboard(week: date | None = None):
-        """week: any date in a past week (YYYY-MM-DD) to view that week; omit for live."""
+    def get_dashboard(period: str | None = None, start: date | None = None,
+                      end: date | None = None, cmp: str = "prev",
+                      week: date | None = None):
+        """period: week, 4w, 12w (default), 6m, 12m, all, y2026, w2026-11-16 or custom
+        (with start and end, YYYY-MM-DD). cmp: prev, yoy or none.
+        week (older links): any date in a week, same as period=w<date>."""
+        if week is not None and period is None:
+            period = f"w{week.isoformat()}"
         conn = db()
         try:
-            out = dashboard.build(conn, cfg, today(), week)
+            out = dashboard.build(conn, cfg, today(), period, start, end, cmp)
+        except PeriodError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         finally:
             conn.close()
         out["google"] = google_state(cfg, auth["error"])
