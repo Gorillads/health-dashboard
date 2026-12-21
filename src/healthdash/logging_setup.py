@@ -7,6 +7,8 @@ including exception text. Secrets from Secrets() are registered automatically.
 from __future__ import annotations
 
 import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
 _SECRETS: set[str] = set()
 _MIN_LEN = 6  # avoid redacting trivially short strings
@@ -35,7 +37,8 @@ class RedactingFilter(logging.Filter):
         return True
 
 
-def setup_logging(level: int = logging.INFO) -> None:
+def setup_logging(level: int = logging.INFO, file: Path | None = None) -> None:
+    """Log to the console, or to `file` (rotated at 1 MB, 3 old files kept)."""
     from healthdash.config import get_secrets
 
     s = get_secrets()
@@ -43,7 +46,12 @@ def setup_logging(level: int = logging.INFO) -> None:
         if v is not None:
             register_secret(v.get_secret_value())
 
-    handler = logging.StreamHandler()
+    if file is not None:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        handler: logging.Handler = RotatingFileHandler(file, maxBytes=1_000_000, backupCount=3,
+                                                       encoding="utf-8")
+    else:
+        handler = logging.StreamHandler()
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     handler.addFilter(RedactingFilter())
     root = logging.getLogger()

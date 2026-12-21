@@ -986,8 +986,45 @@
     $('google-state').textContent = !G.configured ? 'Google Health: not set up (see README).'
       : G.connected ? `Google Health: connected${G.days_left != null ? `, sign-in valid for ${f1(G.days_left)} more days` : ''}.`
         : 'Google Health: not connected. Use Connect Google at the top.';
+    $('sched-state').textContent = schedText(D.schedule);
     $('band-src').textContent = `${fS2(D.weight_band.pct[0])} to ${fS2(D.weight_band.pct[1])}% (${D.weight_band.source})`;
   }
+
+  function schedText(S) {
+    if (!S) return '';
+    const t = (iso) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const parts = [];
+    if (!S.running) parts.push('Automatic sync is off while this server runs without a schedule.');
+    else if (!S.sync_every_minutes) parts.push('Automatic sync: off (sync_every_minutes = 0).');
+    else {
+      let s = `Automatic sync every ${S.sync_every_minutes} min`;
+      if (S.last_sync) s += `, last ${t(S.last_sync.at)}${S.last_sync.ok ? '' : ' with errors: ' + S.last_sync.errors.join('; ')}`;
+      if (S.next_sync_at) s += `, next ${t(S.next_sync_at)}`;
+      parts.push(s + '.');
+    }
+    if (!S.backup_keep) parts.push('Automatic backups: off.');
+    else {
+      const m = S.last_backup && S.last_backup.match(/(\d{4})-(\d{2})-(\d{2})-(\d{2})(\d{2})/);
+      const last = m ? `${fDateLong(new Date(Date.UTC(+m[1], m[2] - 1, +m[3])))} ${m[4]}:${m[5]}` : 'none yet';
+      parts.push(`Backups: last ${last}. ${S.backup_count} stored (newest ${S.backup_keep} kept) in ${S.backup_dir}.`);
+    }
+    if (S.last_backup_error) parts.push(`Last backup failed: ${S.last_backup_error}`);
+    return parts.join(' ');
+  }
+
+  // A scheduled sync in the background: reload the page data when it has new data.
+  let seenSync = null;
+  setInterval(async () => {
+    if (document.hidden || $('sync-btn').disabled) return;
+    try {
+      const r = await fetch('/api/status'); if (!r.ok) return;
+      const st = await r.json();
+      if (seenSync !== null && st.last_sync_at && st.last_sync_at !== seenSync) {
+        exForget(); CDATA = null; RDATA = null; KDATA = null; await load();
+      }
+      seenSync = st.last_sync_at;
+    } catch { /* server stopped; the next load shows it */ }
+  }, 60000);
 
   // ---- tabs and drawing ----------------------------------------------------------------
   const TAB_CHARTS = {
@@ -1086,7 +1123,7 @@
     } catch (e) {
       st.textContent = `Sync failed: ${e.message}`;
     } finally {
-      exForget(); CDATA = null; RDATA = null; KDATA = null;
+      exForget(); CDATA = null; RDATA = null; KDATA = null; seenSync = null;
       await load(); btn.disabled = false;
     }
   });

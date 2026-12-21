@@ -6,7 +6,12 @@ timezone = "Europe/Copenhagen"   # used to assign workouts and measurements to a
 
 [paths]
 data_dir = "data"            # SQLite DB, OAuth tokens, imported files
-backup_dir = ""              # e.g. "C:/Users/you/OneDrive/healthdash-backups"; empty = disabled
+backup_dir = ""              # e.g. "C:/Users/you/OneDrive/healthdash-backups"; empty = data/backups
+
+[schedule]                   # runs while the dashboard server runs (hd serve, hd start, autostart)
+sync_every_minutes = 60      # automatic sync of every source; 0 = off
+backup_hour = 3              # daily database backup after this local hour; missed ones run at next start
+backup_keep = 30             # newest backups kept; 0 = no automatic backups
 
 [profile]
 # Only used for the formula TDEE estimate (Mifflin-St Jeor BMR x activity factor).

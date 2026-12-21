@@ -31,6 +31,22 @@ class Paths(BaseModel):
     def db_path(self) -> Path:
         return self.data_dir / "healthdash.sqlite"
 
+    @property
+    def backups(self) -> Path:
+        """Where nightly backups go: backup_dir, or data/backups when not set."""
+        return self.backup_dir or self.data_dir / "backups"
+
+    @property
+    def log_path(self) -> Path:
+        return self.data_dir / "healthdash.log"
+
+
+class Schedule(BaseModel):
+    """Runs while `hd serve` (or the autostarted server) is running."""
+    sync_every_minutes: int = Field(60, ge=0)    # 0 = no automatic sync
+    backup_hour: int = Field(3, ge=0, le=23)     # local hour; a missed backup runs at next start
+    backup_keep: int = Field(30, ge=0)           # 0 = no automatic backups
+
 
 class Targets(BaseModel):
     calories_kcal: float = 2800
@@ -87,6 +103,7 @@ class Config(BaseModel):
     targets: Targets = Field(default_factory=Targets)
     training: Training = Field(default_factory=Training)
     goals: Goals = Field(default_factory=Goals)
+    schedule: Schedule = Field(default_factory=Schedule)
 
 
 def load_config(path: Path = Path("config.toml")) -> Config:

@@ -21,7 +21,7 @@ optional (backup data only).
 | V3 | Compare tab (A/B periods, metrics over time, exercises side by side), exercise view on Training | done |
 | V4 | Recap tab: big numbers, calendar heatmap, month by month, top exercises, strength, patterns | done |
 | V5 | Correlations on the Overview: calories vs weight change, sleep vs training, any two measures | done |
-| M5 | Hourly scheduler, nightly backup, Windows autostart | |
+| M5 | Hourly sync, nightly backup, Windows autostart (`hd start`, `hd stop`, `hd backup`, `hd autostart`) | done |
 
 ## Source of truth per metric
 
@@ -146,7 +146,8 @@ uv run hd serve
 ```
 
 Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--port 8766`,
-`--no-browser`.
+`--no-browser`, `--no-schedule` (no automatic sync or backup). If the dashboard is already
+running, `hd serve` just opens it.
 
 * Listens on 127.0.0.1 only, so nothing outside your PC can reach it. Requests with any
   other Host header are refused (protects against DNS rebinding).
@@ -154,6 +155,53 @@ Opens http://127.0.0.1:8765 in your browser. Stop it with Ctrl+C. Options: `--po
 * d3 is stored in the repo (`web/static/vendor`), so the page works offline.
 * The page reads only from the local database; it never calls Hevy or MacrosFirst itself.
 * The font (Hanken Grotesk, SIL Open Font License) is stored in the repo too.
+
+### Running in the background (M5)
+
+While the server runs, it syncs every source every 60 minutes and backs up the database once a
+day. You don't need a terminal window open for this:
+
+| Command | What it does |
+|---|---|
+| `uv run hd autostart install` | Starts the dashboard hidden every time you log in to Windows, and starts it now |
+| `uv run hd autostart status` | Whether autostart is on, the server is running, next sync, last backup |
+| `uv run hd autostart remove` | Turns autostart off (a running server keeps going until `hd stop`) |
+| `uv run hd start` | Starts the dashboard hidden now, without autostart |
+| `uv run hd stop` | Stops the running dashboard |
+| `uv run hd backup` | Backs up now; `--list` shows the backups |
+
+Run them in the health-dashboard folder. Then open http://127.0.0.1:8765 (bookmark it).
+
+* **Autostart** is a shortcut named `healthdash` in your Startup folder (Win+R, `shell:startup`).
+  It runs `.venv\Scripts\pythonw.exe -m healthdash serve --background` in the project folder.
+  No admin rights and no Task Scheduler entry; deleting the shortcut undoes it. If you move the
+  project folder or delete `.venv`, run `hd autostart install` again.
+* **Hidden server log:** `data\healthdash.log` (rotated at 1 MB, 3 old files kept). Scheduled
+  sync results and backups are logged there, never keys or tokens.
+* **Sync:** the first scheduled sync runs a minute after start, then every
+  `sync_every_minutes`. If the PC slept, one catch-up sync runs on wake-up. It skips a turn while
+  you press **Sync now**. An open page reloads its data when a scheduled sync brings new data.
+* **Backups:** one a day after `backup_hour` (03:00). If the PC was off then, the backup runs at
+  the next start. Files are `healthdash-YYYY-MM-DD-HHMM.sqlite`, the newest `backup_keep` (30)
+  are kept, each is checked with SQLite's integrity check before it replaces anything. Only the
+  database is backed up: `.env` and the Google sign-in in `data/` stay out, so a backup folder
+  in OneDrive holds no secrets. The Data tab shows the last backup and the next sync.
+* **Restore a backup:** `uv run hd stop`, copy the backup over `data\healthdash.sqlite` (delete
+  `healthdash.sqlite-wal` and `-shm` next to it if present), then `uv run hd start`.
+
+Settings in `config.toml`:
+
+```toml
+[paths]
+backup_dir = ""              # empty = data/backups; e.g. "C:/Users/you/OneDrive/healthdash-backups"
+
+[schedule]
+sync_every_minutes = 60      # 0 = off
+backup_hour = 3
+backup_keep = 30             # 0 = no automatic backups
+```
+
+Restart the server after changing them (`hd stop`, then `hd start`).
 
 ### Period, comparison and week strip
 
@@ -377,7 +425,10 @@ src/healthdash/
   config.py            .env secrets + config.toml settings
   settings.py          settings edited in the app (stored in the DB, override config.toml)
   logging_setup.py     logging with secret redaction
-  cli.py               `hd` command
+  cli.py               `hd` command (`python -m healthdash` runs the same)
+  scheduler.py         hourly sync and daily backup while the server runs
+  backup.py            SQLite online backup, newest N kept
+  autostart.py         Windows Startup shortcut, hidden background start
   db/                  connection, migrations (PRAGMA user_version), raw payload store
   adapters/            one package per source (base.py defines the contract)
   metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py,

@@ -76,6 +76,10 @@ def status() -> None:
         typer.echo(f"  {name:26} {'yes' if val else 'no'}")
     if s.google_oauth_client_file:
         typer.echo(f"  {'Google sign-in':26} {_google_status_text(cfg)}")
+    from healthdash import backup
+    last = backup.latest(cfg.paths.backups)
+    typer.echo(f"Backups: {len(backup.backups(cfg.paths.backups))} in {cfg.paths.backups}, "
+               f"newest {last.name if last else 'none'}")
     rows = conn.execute("SELECT * FROM sync_state ORDER BY source").fetchall()
     typer.echo("Sync state:" + ("" if rows else " (no syncs yet)"))
     for r in rows:
@@ -258,12 +262,32 @@ def macrosfirst_summary(days: int = typer.Option(7, help="How many recent days t
                    f"{fmt(r['e']):>7}")
 
 
+DEFAULT_PORT = 8765
+
+
+def _running(port: int) -> dict | None:
+    """Status of a healthdash server already on 127.0.0.1:port, else None."""
+    import httpx
+
+    try:
+        r = httpx.get(f"http://127.0.0.1:{port}/api/status", timeout=2.0)
+        body = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return None
+    return body if body.get("app") == "healthdash" else None
+
+
 @app.command()
 def serve(
-    port: int = typer.Option(8765, help="Port on 127.0.0.1."),
+    port: int = typer.Option(DEFAULT_PORT, help="Port on 127.0.0.1."),
     browser: bool = typer.Option(True, "--browser/--no-browser", help="Open the dashboard."),
+    schedule: bool = typer.Option(True, "--schedule/--no-schedule",
+                                  help="Hourly sync and nightly backup while running."),
+    background: bool = typer.Option(False, "--background",
+                                    help="No console: log to data/healthdash.log (autostart)."),
 ) -> None:
     """Run the dashboard on http://127.0.0.1:PORT (only reachable from this PC)."""
+    import sys
     import threading
     import webbrowser
 
@@ -274,10 +298,167 @@ def serve(
     cfg, conn = _db()
     conn.close()
     url = f"http://127.0.0.1:{port}/"
-    typer.echo(f"Dashboard: {url}  (Ctrl+C to stop)")
+    if background:
+        browser = False
+        setup_logging(logging.INFO, file=cfg.paths.log_path)
+        # pythonw has no console; anything printed must not crash the server.
+        import os
+        sink = open(os.devnull, "w")  # noqa: SIM115 - lives as long as the process
+        sys.stdout = sys.stdout or sink
+        sys.stderr = sys.stderr or sink
+    if _running(port):
+        if not background:
+            typer.echo(f"Already running: {url}")
+            if browser:
+                webbrowser.open(url)
+        return
+    if not background:
+        sched = (f"sync every {cfg.schedule.sync_every_minutes} min, backup daily"
+                 if schedule and cfg.schedule.sync_every_minutes else "no automatic sync")
+        typer.echo(f"Dashboard: {url}  ({sched}; Ctrl+C to stop)")
     if browser:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
-    uvicorn.run(create_app(cfg), host="127.0.0.1", port=port, log_level="warning")
+    holder: dict = {}
+
+    def stop() -> None:
+        holder["server"].should_exit = True
+
+    web = create_app(cfg, schedule=schedule, stop=stop)
+    server = uvicorn.Server(uvicorn.Config(web, host="127.0.0.1", port=port,
+                                           log_level="warning", log_config=None))
+    holder["server"] = server
+    logging.getLogger(__name__).info("server started on %s", url)
+    server.run()
+
+
+@app.command()
+def start(port: int = typer.Option(DEFAULT_PORT, help="Port on 127.0.0.1.")) -> None:
+    """Start the dashboard in the background (no window) and keep it running after you
+    close this terminal. Stop it with: uv run hd stop"""
+    import time
+    from pathlib import Path
+
+    from healthdash import autostart
+
+    url = f"http://127.0.0.1:{port}/"
+    if _running(port):
+        typer.echo(f"Already running: {url}")
+        return
+    if port != DEFAULT_PORT:
+        typer.echo("hd start always uses port 8765; use hd serve --port for others.", err=True)
+        raise typer.Exit(2)
+    autostart.start_background(Path.cwd())
+    for _ in range(40):
+        time.sleep(0.5)
+        if _running(port):
+            typer.echo(f"Running in the background: {url}")
+            return
+    cfg = load_config()
+    typer.echo(f"Did not start within 20 s. See {cfg.paths.log_path}", err=True)
+    raise typer.Exit(1)
+
+
+@app.command()
+def stop(port: int = typer.Option(DEFAULT_PORT, help="Port on 127.0.0.1.")) -> None:
+    """Stop a running dashboard (started by hd start, autostart or hd serve)."""
+    import time
+
+    import httpx
+
+    if not _running(port):
+        typer.echo("Not running.")
+        return
+    try:
+        httpx.post(f"http://127.0.0.1:{port}/api/shutdown", headers={"X-Healthdash": "1"},
+                   timeout=5.0).raise_for_status()
+    except httpx.HTTPError as e:
+        typer.echo(f"Could not stop it: {e}", err=True)
+        raise typer.Exit(1) from None
+    for _ in range(20):
+        time.sleep(0.5)
+        if not _running(port):
+            typer.echo("Stopped.")
+            return
+    typer.echo("Asked it to stop, but it is still answering.", err=True)
+    raise typer.Exit(1)
+
+
+@app.command("backup")
+def backup_cmd(list_: bool = typer.Option(False, "--list", help="List backups only.")) -> None:
+    """Back up the database now (same as the nightly backup) and keep the newest N."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from healthdash import backup
+
+    cfg = load_config()
+    folder = cfg.paths.backups
+    if not list_:
+        try:
+            p = backup.make(cfg.paths.db_path, folder, datetime.now(ZoneInfo(cfg.timezone)),
+                            cfg.schedule.backup_keep)
+        except backup.BackupError as e:
+            typer.echo(f"ERROR {e}", err=True)
+            raise typer.Exit(1) from None
+        typer.echo(f"Backup written: {p}")
+    files = backup.backups(folder)
+    typer.echo(f"{len(files)} backups in {folder.resolve()}"
+               + (f" (newest {cfg.schedule.backup_keep} kept)" if cfg.schedule.backup_keep else ""))
+    if list_:
+        for f in reversed(files):
+            typer.echo(f"  {f.name}  {f.stat().st_size / 1e6:.1f} MB")
+
+
+autostart_app = typer.Typer(no_args_is_help=True,
+                            help="Start the dashboard hidden when you log in to Windows.")
+app.add_typer(autostart_app, name="autostart")
+
+
+@autostart_app.command("install")
+def autostart_install() -> None:
+    """Add a shortcut to your Startup folder and start the server now. Run it from the
+    health-dashboard folder."""
+    from pathlib import Path
+
+    from healthdash import autostart
+
+    try:
+        link = autostart.install(Path.cwd())
+    except autostart.AutostartError as e:
+        typer.echo(f"ERROR {e}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(f"Autostart on: {link}")
+    typer.echo("The dashboard now starts hidden each time you log in.")
+    start(DEFAULT_PORT)
+
+
+@autostart_app.command("remove")
+def autostart_remove() -> None:
+    """Remove the Startup shortcut. A running server keeps running (hd stop ends it)."""
+    from healthdash import autostart
+
+    try:
+        gone = autostart.remove()
+    except autostart.AutostartError as e:
+        typer.echo(f"ERROR {e}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo("Autostart off." if gone else "Autostart was not on.")
+
+
+@autostart_app.command("status")
+def autostart_status() -> None:
+    """Whether autostart is on and the server is running."""
+    from healthdash import autostart
+
+    on = autostart.supported() and autostart.link_path().exists()
+    typer.echo(f"Autostart: {'on' if on else 'off'}")
+    st = _running(DEFAULT_PORT)
+    typer.echo(f"Server: {'running on http://127.0.0.1:8765/' if st else 'not running'}")
+    if st:
+        sc = st["schedule"]
+        if sc.get("running") and sc.get("next_sync_at"):
+            typer.echo(f"Next sync: {sc['next_sync_at']}")
+        typer.echo(f"Last backup: {sc.get('last_backup') or 'none yet'}")
 
 
 OVERRIDES_CSV = "muscle_overrides.csv"

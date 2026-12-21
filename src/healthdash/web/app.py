@@ -4,7 +4,7 @@ Security for a localhost-only app:
 - binds to 127.0.0.1 (see cli.serve)
 - TrustedHostMiddleware rejects other Host headers, which blocks DNS-rebinding pages from
   reading /api/dashboard through the user's browser
-- POST /api/sync and PUT /api/settings require the X-Healthdash header; a cross-site form or fetch cannot send it
+- POST /api/sync, POST /api/shutdown and PUT /api/settings require the X-Healthdash header; a cross-site form or fetch cannot send it
   without a CORS preflight, which this app never approves
 """
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -76,8 +77,24 @@ def google_state(cfg: Config, auth_error: str | None) -> dict:
 
 def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None,
                today: Callable[[], date] | None = None,
-               allowed_hosts: list[str] | None = None) -> FastAPI:
-    app = FastAPI(title="healthdash", docs_url=None, redoc_url=None, openapi_url=None)
+               allowed_hosts: list[str] | None = None, schedule: bool = False,
+               stop: Callable[[], None] | None = None) -> FastAPI:
+    """schedule: run hourly sync and nightly backup in the background while serving.
+    stop: called by POST /api/shutdown (`hd stop`); without it shutdown is refused."""
+    sched: dict = {}
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if schedule:
+            from healthdash.scheduler import Scheduler
+            sched["s"] = Scheduler(cfg, run_sync)
+            sched["s"].start()
+        yield
+        if "s" in sched:
+            sched["s"].stop()
+
+    app = FastAPI(title="healthdash", docs_url=None, redoc_url=None, openapi_url=None,
+                  lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware,
                        allowed_hosts=allowed_hosts or ["127.0.0.1", "localhost"])
     tz = ZoneInfo(cfg.timezone)
@@ -92,6 +109,35 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         conn = connect(cfg.paths.db_path)
         migrate(conn)
         return conn
+
+    def run_sync(trigger: str) -> list[dict] | None:
+        """Sync every configured source. None if another sync is already running."""
+        if not sync_lock.acquire(blocking=False):
+            return None
+        try:
+            conn = db()
+            results = []
+            for name, fn in (syncers if syncers is not None else default_syncers(cfg)):
+                started = datetime.now(UTC)
+                try:
+                    r = fn(conn)
+                    results.append({"source": name, "ok": not r.errors, "errors": r.errors,
+                                    "notes": r.notes, "written": r.upserted,
+                                    "seconds": (datetime.now(UTC) - started).seconds})
+                except Exception as e:  # noqa: BLE001 - reported to the page
+                    log.error("%s sync %s failed: %s", trigger, name, e)
+                    results.append({"source": name, "ok": False, "errors": [str(e)],
+                                    "notes": [], "written": 0})
+            conn.close()
+            return results
+        finally:
+            sync_lock.release()
+
+    def schedule_state() -> dict:
+        if "s" in sched:
+            return {"running": True, **sched["s"].state()}
+        from healthdash.scheduler import backup_state
+        return {"running": False, **backup_state(cfg)}
 
     @app.get("/api/dashboard")
     def get_dashboard(period: str | None = None, start: date | None = None,
@@ -111,7 +157,29 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         finally:
             conn.close()
         out["google"] = google_state(cfg, auth["error"])
+        out["schedule"] = schedule_state()
         return out
+
+    @app.get("/api/status")
+    def get_status():
+        """Identifies a running healthdash (hd serve and hd stop use it) and its schedule."""
+        conn = db()
+        try:
+            from healthdash.metrics.load import sync_state
+            sync = sync_state(conn)
+        finally:
+            conn.close()
+        last = max((r["last_success_at"] for r in sync if r["last_success_at"]), default=None)
+        return {"app": "healthdash", "last_sync_at": last, "schedule": schedule_state()}
+
+    @app.post("/api/shutdown")
+    def post_shutdown(x_healthdash: str | None = Header(default=None)):
+        if x_healthdash != "1":
+            raise HTTPException(403, "missing X-Healthdash header")
+        if stop is None:
+            raise HTTPException(409, "this server cannot be stopped from here")
+        stop()
+        return {"stopping": True}
 
     @app.get("/api/compare")
     def get_compare(a_start: date, a_end: date, b_start: date, b_end: date):
@@ -212,26 +280,10 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
     def post_sync(x_healthdash: str | None = Header(default=None)):
         if x_healthdash != "1":
             raise HTTPException(403, "missing X-Healthdash header")
-        if not sync_lock.acquire(blocking=False):
+        results = run_sync("manual")
+        if results is None:
             raise HTTPException(409, "a sync is already running")
-        try:
-            conn = db()
-            results = []
-            for name, fn in (syncers if syncers is not None else default_syncers(cfg)):
-                started = datetime.now(UTC)
-                try:
-                    r = fn(conn)
-                    results.append({"source": name, "ok": not r.errors, "errors": r.errors,
-                                    "notes": r.notes, "written": r.upserted,
-                                    "seconds": (datetime.now(UTC) - started).seconds})
-                except Exception as e:  # noqa: BLE001 - reported to the page
-                    log.error("sync %s failed: %s", name, e)
-                    results.append({"source": name, "ok": False, "errors": [str(e)],
-                                    "notes": [], "written": 0})
-            conn.close()
-            return {"results": results}
-        finally:
-            sync_lock.release()
+        return {"results": results}
 
     @app.get("/")
     def index(code: str | None = None, state: str | None = None, error: str | None = None):
