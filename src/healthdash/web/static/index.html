@@ -66,8 +66,19 @@
       <p class="hd-sub" id="goals-sub">As of the end of the period.</p>
       <div class="hd-goals" id="goals"></div>
     </div>
-    <div class="hd-card hd-soon"><h2>Coming later on this tab</h2>
-      <p class="hd-sub">Correlation plots: calories against weight change, sleep against training, and any two metrics you pick.</p></div>
+    <div class="hd-two">
+      <div class="hd-card"><h2>Calories and weight change</h2><p class="hd-sub" id="sc-energy-sub"></p><div class="hd-chart hd-chart-auto" id="sc-energy"></div></div>
+      <div class="hd-card"><h2>Sleep and training</h2><p class="hd-sub" id="sc-sleep-sub"></p><div class="hd-chart hd-chart-auto" id="sc-sleep"></div></div>
+    </div>
+    <div class="hd-card">
+      <div class="hd-card-head"><h2>Any two measures</h2><div class="hd-seg" id="any-by" role="group" aria-label="Each dot is"></div></div>
+      <div class="hd-cmpctl hd-anyctl">
+        <label>Across <select class="hd-select" id="any-x"></select></label>
+        <label>Up <select class="hd-select" id="any-y"></select></label>
+        <button type="button" class="hd-btn" id="any-swap">Swap</button>
+      </div>
+      <p class="hd-sub" id="any-sub"></p><div class="hd-chart hd-chart-auto" id="sc-any"></div>
+    </div>
   </section>
 
   <section class="hd-view" data-view="nutrition" hidden>

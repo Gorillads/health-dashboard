@@ -20,7 +20,7 @@ optional (backup data only).
 | Settings | Settings tab: goals, targets, lifts, profile edited in the app | done |
 | V3 | Compare tab (A/B periods, metrics over time, exercises side by side), exercise view on Training | done |
 | V4 | Recap tab: big numbers, calendar heatmap, month by month, top exercises, strength, patterns | done |
-| V5 | Correlations | planned |
+| V5 | Correlations on the Overview: calories vs weight change, sleep vs training, any two measures | done |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -185,6 +185,22 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 | Recap | A look back over the period (pick a year for a yearly recap): big numbers with change, a calendar of every day (training, steps, calories on target or sleep), month-by-month bars, most trained exercises, main-lift strength start to end, and patterns |
 | Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
 | Settings | Goals, targets, profile, TDEE and training settings, edited in the app (see below) |
+
+### Correlations (Overview)
+
+| Chart | How it works |
+|---|---|
+| Calories and weight change | One dot per complete week with food logged on 5+ days: average calories against the week's trend-weight change. Where the fitted line crosses zero is the intake that held weight steady; it is shown only when the link is at least moderate (r 0.3 or more). |
+| Sleep and training | One dot per training day: hours asleep logged for that date against the day's volume compared with your usual for that weekday (weekdays with 3+ workouts). |
+| Any two measures | Pick X and Y from 15 measures; dots are complete weeks or days. Weight change and workouts are weekly only. Food averages need 4+ logged days in a week; steps and calories burned use days the watch was worn. |
+
+Each chart shows a least-squares line and Pearson's r, described as no clear link (under 0.1),
+weak (under 0.3), moderate (under 0.5) or strong. It needs at least 5 points. A period too
+short for a fair picture is widened backwards from its end, to 52 weeks or 90 days, and the
+chart says so. A link is not proof of cause.
+
+API: `GET /api/correlations?period=12w&x=steps&y=burn&by=week` (period parameters as for
+`/api/dashboard`).
 
 ### Compare
 
@@ -351,7 +367,7 @@ src/healthdash/
   db/                  connection, migrations (PRAGMA user_version), raw payload store
   adapters/            one package per source (base.py defines the contract)
   metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py,
-                       compare.py, exercises.py, recap.py), periods (period.py), goals (goals.py)
+                       compare.py, exercises.py, recap.py, correlate.py), periods (period.py), goals (goals.py)
   web/                 FastAPI app and the static page
 tests/                 pytest; fixtures are synthetic or anonymised, never real exports
 ```

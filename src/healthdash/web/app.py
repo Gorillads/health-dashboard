@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from healthdash import settings
 from healthdash.config import Config, get_secrets
 from healthdash.db import connect, migrate
-from healthdash.metrics import compare, dashboard, exercises, recap
+from healthdash.metrics import compare, correlate, dashboard, exercises, recap
 from healthdash.metrics.period import PeriodError
 
 log = logging.getLogger(__name__)
@@ -133,6 +133,21 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         try:
             return recap.build(conn, settings.effective(conn, cfg), today(), period, start,
                                end, cmp)
+        except PeriodError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        finally:
+            conn.close()
+
+    @app.get("/api/correlations")
+    def get_correlations(period: str | None = None, start: date | None = None,
+                         end: date | None = None, x: str = "steps", y: str = "burn",
+                         by: str = "week"):
+        """Calories vs weight change, sleep vs training, and any two metrics (x, y; by
+        week or day). Period parameters as for /api/dashboard."""
+        conn = db()
+        try:
+            return correlate.build(conn, settings.effective(conn, cfg), today(), period,
+                                   start, end, x, y, by)
         except PeriodError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         finally:

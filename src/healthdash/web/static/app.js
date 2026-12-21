@@ -1005,6 +1005,7 @@
       safe('tiles', () => drawTiles(DATA)); safe('goals', () => drawGoals(DATA));
       const el = $('chart-timeline');
       try { drawTimeline(el, DATA); } catch (e) { console.error('timeline', e); empty(el, 'This chart could not be drawn.'); }
+      loadCorr();
     }
     if (S.tab === 'nutrition') safe('tdee', () => drawTdeeTable(DATA));
     if (S.tab === 'compare') {
@@ -1085,7 +1086,7 @@
     } catch (e) {
       st.textContent = `Sync failed: ${e.message}`;
     } finally {
-      exForget(); CDATA = null; RDATA = null;
+      exForget(); CDATA = null; RDATA = null; KDATA = null;
       await load(); btn.disabled = false;
     }
   });
@@ -1687,6 +1688,115 @@
   }
   $('r-year').addEventListener('click', () => setPeriod(`y${parse(DATA.today).getUTCFullYear()}`));
 
+  // ---- overview: correlations --------------------------------------------------------------
+  const ANY = { x: store.get('anyx', 'steps'), y: store.get('anyy', 'burn'), by: store.get('anyby', 'week') };
+  let KDATA = null, kkey = '', kseq = 0;
+  const fR = d3.format('.2f'), fPct = (v) => d3.format('+.0%')(v).replace('-', '−');
+  const LINK = { none: 'no clear link', weak: 'a weak', moderate: 'a moderate', strong: 'a strong' };
+  function scatter(box, pts, o) {
+    if (pts.length < 5) return empty(box, o.none || 'Not enough data yet: needs at least 5 points.');
+    const W = box.clientWidth, H = o.H || 280;
+    const svg = svgIn(box, W, H, o.label);
+    const y = d3.scaleLinear(d3.extent(pts, (p) => p.y), [H - 44, 30]).nice(5), yt = y.ticks(5);
+    const m = { l: textW(svg, yt.map(o.fy)) + 12, r: 12, b: 44 };
+    const x = d3.scaleLinear(d3.extent(pts, (p) => p.x), [m.l, W - m.r]).nice();
+    grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, o.fy, m.l);
+    xAxis(svg, d3.axisBottom(x).ticks(Math.max(2, Math.floor((W - m.l) / 90))).tickFormat(o.fx), H - m.b);
+    svg.append('text').attr('x', W - m.r).attr('y', H - 6).attr('text-anchor', 'end').text(`${o.xl} →`);
+    svg.append('text').attr('x', 0).attr('y', 2).attr('dy', '.7em').text(`↑ ${o.yl}`);
+    if (o.zero && y.domain()[0] < 0 && y.domain()[1] > 0) svg.append('line').attr('class', 'hd-ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0));
+    if (o.fit) {
+      const [x0, x1] = x.domain(), f = o.fit, id = `${box.id}-clip`;
+      svg.append('clipPath').attr('id', id).append('rect').attr('x', m.l).attr('y', 30).attr('width', W - m.l - m.r).attr('height', H - m.b - 30);
+      svg.append('line').attr('x1', x(x0)).attr('x2', x(x1)).attr('y1', y(f.a + f.b * x0)).attr('y2', y(f.a + f.b * x1))
+        .style('stroke', C.s2).attr('stroke-width', 2).attr('clip-path', `url(#${id})`);
+    }
+    if (o.mark) {
+      svg.append('line').attr('class', 'hd-cross').attr('x1', x(o.mark.x)).attr('x2', x(o.mark.x)).attr('y1', 30).attr('y2', H - m.b).style('opacity', 1);
+      svg.append('text').attr('x', x(o.mark.x) + 4).attr('y', 40).text(o.mark.label);
+    }
+    const tp = tip(box);
+    svg.append('g').selectAll('circle').data(pts).join('circle').attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.y)).attr('r', pts.length > 150 ? 3 : 4.5)
+      .style('fill', C.s1).style('fill-opacity', 0.7).style('stroke', 'var(--bg)').attr('stroke-width', 1)
+      .on('pointermove', (ev, p) => { const [px, py] = d3.pointer(ev, box); tp.show(px, py, o.title(p), o.rows(p)); })
+      .on('pointerleave', () => tp.hide());
+  }
+  function linkText(f) {
+    if (!f) return '';
+    return f.strength === 'none' ? `r = ${fR(f.r)}: no clear link.` : `r = ${fR(f.r)}: ${LINK[f.strength]} ${f.r > 0 ? 'positive' : 'negative'} link.`;
+  }
+  async function loadCorr() {
+    const q = `${query()}&x=${encodeURIComponent(ANY.x)}&y=${encodeURIComponent(ANY.y)}&by=${ANY.by}`;
+    if (KDATA && kkey === q) { safe('corr', drawCorr); return; }
+    const my = ++kseq;
+    try {
+      const r = await fetch('/api/correlations?' + q); const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+      if (my !== kseq) return;
+      KDATA = body; kkey = q; safe('corr', drawCorr);
+    } catch (e) { $('any-sub').textContent = `Could not load: ${e.message}`; }
+  }
+  function drawCorr() {
+    const K = KDATA, wide = K.weeks_window.wider ? ` The period is short, so this uses the 52 weeks to ${fDateLong(parse(K.period.end))}.` : '';
+    // calories and weight change
+    const E = K.energy, tdee = DATA && DATA.kpi.tdee;
+    scatter($('sc-energy'), E.points, {
+      label: 'Weekly calories against weekly weight change', fx: fInt, fy: (v) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fInt(Math.abs(v))}`,
+      xl: 'calories per day, week average', yl: 'g per week', zero: true, fit: E.fit,
+      mark: E.break_even_kcal ? { x: E.break_even_kcal, label: `steady at ${fInt(E.break_even_kcal)}` } : null,
+      title: (p) => `Week of ${fDateLong(parse(p.date))}`, rows: (p) => [['Calories per day', fInt(p.x)], ['Weight change', `${fSInt(p.y)} g`]],
+      none: 'Needs at least 5 complete weeks with food logged on 5+ days and weigh-ins.',
+    });
+    $('sc-energy-sub').textContent = E.fit
+      ? `Each dot is a complete week with food logged on 5+ days. ${E.break_even_kcal ? `The line crosses zero at about ${fInt(E.break_even_kcal)} kcal a day: eating that much held your weight steady${tdee ? ` (your TDEE estimate is ${fInt(tdee)})` : ''}. Each extra 100 kcal a day went with about ${fSInt(E.fit.b * 100)} g a week.` : 'The link between calories and weight change is too weak here to estimate a steady point.'} ${linkText(E.fit)}${wide}`
+      : `Each dot is a complete week with food logged on 5+ days.${wide}`;
+    // sleep and training
+    const Sl = K.sleep;
+    scatter($('sc-sleep'), Sl.points, {
+      label: 'Sleep against workout volume compared with your usual', fx: (v) => `${fG(v)} h`, fy: fPct,
+      xl: 'hours asleep that night', yl: 'volume vs your usual', zero: true, fit: Sl.fit,
+      title: (p) => d3.utcFormat('%A %-d %b %Y')(parse(p.date)), rows: (p) => [['Sleep', hm(p.x)], ['Volume vs your usual for that weekday', fPct(p.y)]],
+      none: 'Needs sleep data and at least 5 workouts on weekdays you train often.',
+    });
+    $('sc-sleep-sub').textContent = `Each dot is a training day: the sleep logged for that date against the day's volume compared with your usual for that weekday. ${Sl.fit ? `${linkText(Sl.fit)} ${Sl.fit.strength === 'none' ? '' : Sl.fit.r > 0 ? 'More sleep went with more volume.' : 'More sleep went with less volume.'}` : ''}${wide}`;
+    // any two metrics
+    const M = Object.fromEntries(K.metrics.map((m) => [m.key, m])), A = K.any;
+    ['any-x', 'any-y'].forEach((id, j) => {
+      const s = $(id), cur = j ? ANY.y : ANY.x;
+      s.replaceChildren(...K.metrics.map((m) => {
+        const o = el('option', null, `${m.label}${m.unit ? `, ${m.unit}` : ''}${!m.daily && ANY.by === 'day' ? ' (weekly only)' : ''}`);
+        o.value = m.key; o.disabled = !m.daily && ANY.by === 'day'; return o;
+      }));
+      s.value = cur;
+    });
+    segs($('any-by'), [['week', 'By week'], ['day', 'By day']], ANY.by, (k) => {
+      ANY.by = k; store.set('anyby', k);
+      if (k === 'day') { if (!M[ANY.x].daily) ANY.x = 'steps'; if (!M[ANY.y].daily) ANY.y = 'burn'; }
+      loadCorr();
+    });
+    const X = M[A.x], Y = M[A.y], fx = (v) => d3.format(Math.abs(v) < 20 ? '~r' : ',.0f')(v);
+    const unit = (m) => (m.unit ? `, ${m.unit}` : '');
+    if (A.x === A.y) { empty($('sc-any'), 'Pick two different measures.'); $('any-sub').textContent = ''; return; }
+    scatter($('sc-any'), A.points, {
+      label: `${Y.label} against ${X.label}`, fx, fy: fx, xl: `${X.label}${unit(X)}`, yl: `${Y.label}${unit(Y)}`, fit: A.fit,
+      zero: A.y === 'weight_change',
+      title: (p) => (A.by === 'week' ? `Week of ${fDateLong(parse(p.date))}` : fDateLong(parse(p.date))),
+      rows: (p) => [[X.label, `${fx(p.x)}${X.unit ? ' ' + X.unit : ''}`], [Y.label, `${fx(p.y)}${Y.unit ? ' ' + Y.unit : ''}`]],
+      none: 'Not enough data: needs at least 5 points with both measures.',
+    });
+    const span = A.wider ? ` (the period is short, so this uses the last ${A.by === 'week' ? '52 weeks' : '90 days'})` : '';
+    let per = '';
+    if (A.fit && A.fit.strength !== 'none') {
+      const xs = A.points.map((p) => p.x), step = d3.tickStep(0, d3.max(xs) - d3.min(xs), 4) || 1;
+      const u = (m) => (m.unit ? ` (${m.unit})` : '');
+      per = ` On average, +${fx(step)} in ${X.label.toLowerCase()}${u(X)} went with ${A.fit.b * step >= 0 ? '+' : '−'}${fx(Math.abs(A.fit.b * step))} in ${Y.label.toLowerCase()}${u(Y)}.`;
+    }
+    $('any-sub').textContent = `${A.points.length} ${A.by === 'week' ? 'complete weeks' : 'days'}${span}. ${linkText(A.fit)}${per} A link is not proof of cause.`;
+  }
+  $('any-x').addEventListener('change', (e) => { ANY.x = e.target.value; store.set('anyx', ANY.x); loadCorr(); });
+  $('any-y').addEventListener('change', (e) => { ANY.y = e.target.value; store.set('anyy', ANY.y); loadCorr(); });
+  $('any-swap').addEventListener('click', () => { [ANY.x, ANY.y] = [ANY.y, ANY.x]; store.set('anyx', ANY.x); store.set('anyy', ANY.y); loadCorr(); });
+
   // ---- settings tab ------------------------------------------------------------------
   // GET /api/settings describes the fields; values saved here win over config.toml.
   let SET = null, DRAFT = null, RESET = new Set(), LIFTS = [];
@@ -1892,7 +2002,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${r.status}`);
       SET = body; drawSettings(false); setMsg('Saved. The dashboard now uses these values.', 'g');
-      exForget(); CDATA = null; RDATA = null;
+      exForget(); CDATA = null; RDATA = null; KDATA = null;
       load();
     } catch (e) { setMsg(`Not saved: ${e.message.replace(/^Not saved: /, '')}`, 'b'); } finally { btn.disabled = false; }
   });

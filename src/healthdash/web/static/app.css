@@ -301,3 +301,6 @@ rect.hd-hm-c.today { stroke: var(--fg); stroke-width: 1.5; }
   .hd-big .hd-tv { font-size: 26px; }
   .hd-hrow { grid-template-columns: minmax(0, 1fr) 30% auto; }
 }
+
+/* ---- correlations ------------------------------------------------------------------- */
+.hd-anyctl { margin: 10px 0 6px; }
