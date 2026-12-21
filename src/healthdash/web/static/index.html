@@ -219,8 +219,26 @@
   </section>
 
   <section class="hd-view" data-view="recap" hidden>
-    <div class="hd-card hd-soon"><h2>Recap is coming soon</h2>
-      <p class="hd-sub">A year in review for the chosen period: big numbers, a calendar heatmap, month-by-month bars, top exercises, strength gains and patterns.</p></div>
+    <div class="hd-recap-h">
+      <div class="hd-hero"><h1 id="r-title">Recap</h1><p id="r-sub"></p></div>
+      <button type="button" class="hd-btn" id="r-year" hidden>Show all of this year</button>
+    </div>
+    <div class="hd-tiles hd-big" id="r-big"></div>
+    <div class="hd-card">
+      <div class="hd-card-head"><h2>Every day</h2><div class="hd-seg" id="r-hmseg" role="group" aria-label="Calendar shows"></div></div>
+      <p class="hd-sub">One square per day, Monday at the top. Hover a day for its numbers.</p>
+      <div class="hd-chart hd-chart-auto hd-hm" id="r-hm"></div>
+    </div>
+    <div class="hd-card">
+      <div class="hd-card-head"><h2>Month by month</h2><div class="hd-seg" id="r-mseg" role="group" aria-label="Months show"></div></div>
+      <p class="hd-sub" id="r-mon-sub"></p>
+      <div class="hd-chart hd-chart-auto" id="r-mon"></div>
+    </div>
+    <div class="hd-two">
+      <div class="hd-card"><h2>Most trained exercises</h2><p class="hd-sub">Working sets in the period. Click a name for its history.</p><div id="r-top"></div></div>
+      <div class="hd-card"><h2>Strength this period</h2><p class="hd-sub">Main lifts: best e1RM in the first and the last 4 weeks, and records set.</p><div id="r-str"></div></div>
+    </div>
+    <div class="hd-card"><h2>Worth knowing</h2><p class="hd-sub">Patterns in the period.</p><div class="hd-facts" id="r-facts"></div></div>
   </section>
 
   <section class="hd-view" data-view="data" hidden>

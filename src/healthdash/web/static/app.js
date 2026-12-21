@@ -1012,6 +1012,7 @@
       safe('mt', drawMT); safeAsync('excmp', drawExCmp);
     }
     if (S.tab === 'training') safeAsync('exercise', drawExercise);
+    if (S.tab === 'recap') loadRecap();
     if (S.tab === 'training') safe('prs', () => drawPrs(DATA));
     (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => {
       const el = $(id);
@@ -1084,7 +1085,7 @@
     } catch (e) {
       st.textContent = `Sync failed: ${e.message}`;
     } finally {
-      exForget(); CDATA = null;
+      exForget(); CDATA = null; RDATA = null;
       await load(); btn.disabled = false;
     }
   });
@@ -1506,8 +1507,185 @@
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-ex]'); if (!b) return;
     EX = b.dataset.ex; store.set('exone', EX); exScroll = true;
-    if (S.tab === 'training') safeAsync('exercise', drawExercise); else location.hash = 'training';
+    if (S.tab === 'training') safeAsync('exercise', drawExercise);
+    if (S.tab === 'recap') loadRecap(); else location.hash = 'training';
   });
+
+  // ---- recap ------------------------------------------------------------------------------
+  let RDATA = null, rkey = '', rseq = 0;
+  let HMk = store.get('hm', 'train'), MONk = store.get('mon', 'sessions');
+  const fMonS = d3.utcFormat('%b'), fMonY = d3.utcFormat("%b '%y"), fMonL = d3.utcFormat('%B %Y');
+  const TILEk = Object.fromEntries(TILES.map((t) => [t.k, t]));
+  async function loadRecap() {
+    const q = query(); if (RDATA && rkey === q) { safe('recap', drawRecap); return; }
+    const my = ++rseq;
+    try {
+      const r = await fetch('/api/recap?' + q); const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+      if (my !== rseq) return;
+      RDATA = body; rkey = q; safe('recap', drawRecap);
+    } catch (e) { $('r-title').textContent = `Could not load the recap: ${e.message}`; }
+  }
+  function bigTile(label, value, unit, ctx, chip, hl) {
+    const b = el('div', 'hd-tile' + (hl ? ' hd-hl' : ''));
+    const v = el('div', 'hd-tv', value); if (unit) v.appendChild(el('span', 'hd-unit', ` ${unit}`));
+    b.append(el('div', 'hd-tl', label), v, el('div', 'hd-ts', ctx));
+    if (chip) b.appendChild(chip);
+    return b;
+  }
+  function rchip(k, a, b, dir) {
+    if (b == null || a == null) return null;
+    const t = TILEk[k] || { k, dir: dir ?? 1 }, d = delta(t, a, b); if (!d) return null;
+    const c = el('div', `hd-chip ${d.cls}`, `${d.arrow} ${d.txt} `);
+    c.appendChild(el('span', 'v', `vs ${RDATA.period.compare_mode === 'yoy' ? 'last year' : 'previous period'}`));
+    return c;
+  }
+  function drawRecap() {
+    const R = RDATA, P = R.period, s = R.stats, p = R.compare_stats, T = R.totals;
+    const yr = /^y(\d{4})$/.exec(P.name);
+    $('r-title').textContent = yr ? `Your ${yr[1]} in training and food` : P.name === 'all' ? 'Your whole history in training and food' : `Your ${periodLabel(P)}`;
+    $('r-sub').textContent = `${periodLabel(P)}${P.compare ? `, compared with ${CMP_TEXT[P.compare_mode]}` : ''}. Follows the period at the top.`;
+    const thisYear = parse(R.today).getUTCFullYear();
+    const yb = $('r-year'); yb.hidden = P.name === `y${thisYear}`; yb.textContent = `Show all of ${thisYear}`;
+    const steps = T.steps >= 1e6 ? `${f1(T.steps / 1e6)} million` : fInt(T.steps);
+    const wchg = s.weight_kg != null && T.trend_start_kg != null ? s.weight_kg - T.trend_start_kg : s.weight_change_kg;
+    $('r-big').replaceChildren(
+      bigTile('Workouts', fInt(s.sessions), '', `${f1(s.sessions / (s.days / 7))} a week`, rchip('sessions', s.sessions, p && p.sessions), true),
+      bigTile('Hours trained', fInt(s.training_min / 60), '', s.avg_session_min ? `average workout ${s.avg_session_min} min` : 'no timed workouts', rchip('training_min', s.training_min, p && p.training_min)),
+      bigTile('Tonnes lifted', fInt(s.tonnage_kg / 1000), '', `about ${fInt(s.tonnage_kg / 1500)} cars of 1.5 t`, rchip('tonnage_kg', s.tonnage_kg, p && p.tonnage_kg)),
+      bigTile('Personal records', fInt(s.prs), '', `${fInt(s.working_sets)} working sets, ${fInt(T.reps)} reps`, rchip('prs', s.prs, p && p.prs)),
+      bigTile('Steps', steps, '', T.steps ? `about ${fInt(T.steps * 0.75 / 1000)} km at 0.75 m a step` : 'no step data', null),
+      bigTile('Sleep per night', s.sleep_h != null ? hm(s.sleep_h) : '—', '', 'average, naps left out', rchip('sleep_h', s.sleep_h, p && p.sleep_h)),
+      bigTile('Days food logged', fInt(s.logged_days), '', `of ${s.days} · ${fInt(T.kcal_band_days)} within 10% of target`, rchip('logged', s.logged_days, p && p.logged_days, 1)),
+      bigTile('Weight change', wchg != null ? fS1(wchg) : '—', wchg != null ? 'kg' : '', T.trend_start_kg != null && s.weight_kg != null ? `${f1(T.trend_start_kg)} to ${f1(s.weight_kg)} kg, trend` : 'trend weight', null),
+    );
+    segs($('r-hmseg'), [['train', 'Training'], ['steps', 'Steps'], ['band', 'Calories on target'], ['sleep', 'Sleep']], HMk, (k) => { HMk = k; store.set('hm', k); drawRecap(); });
+    segs($('r-mseg'), [['sessions', 'Workouts'], ['hours', 'Hours'], ['tonnes', 'Tonnes'], ['kcal', 'Calories'], ['steps', 'Steps'], ['sleep', 'Sleep']], MONk, (k) => { MONk = k; store.set('mon', k); drawRecap(); });
+    safe('calendar', drawCalendar); safe('months', drawMonths); safe('topex', drawTopEx); safe('rstrength', drawRStrength); safe('facts', drawFacts);
+  }
+  const HM_TXT = {
+    train: ['Training minutes per day. Lighter to darker: a short workout to 90 minutes or more. Empty: rest day.', (r) => (r.workouts ? Math.max(r.train_min || 0, 20) : r.workouts === 0 ? 0 : null), 0, 90],
+    steps: ['Steps per day with the watch worn. Lighter to darker: 1,000 to 15,000 or more. Empty: not worn.', (r) => (r.steps >= 1000 ? r.steps : null), 1000, 15000],
+    band: ['Calories against the day\'s target. Dark: within 10%. Light: logged but off target. Empty: not logged.', (r) => (r.kcal_in == null ? null : r.kcal_target && Math.abs(r.kcal_in - r.kcal_target) <= 0.1 * r.kcal_target ? 1 : 0.01), 0, 1],
+    sleep: ['Hours asleep per night. Lighter to darker: under 5.5 h to 9 h or more. Empty: no data.', (r) => (r.sleep_min != null ? r.sleep_min / 60 : null), 5.5, 9],
+  };
+  function drawCalendar() {
+    const R = RDATA, box = $('r-hm'), [txt, val, lo, hi] = HM_TXT[HMk];
+    box.replaceChildren();
+    const rows = R.days.map((r) => ({ ...r, d: parse(r.date) }));
+    const level = (v) => (v == null || v <= 0 ? 0 : 1 + Math.min(3, Math.floor(Math.max(0, (v - lo) / (hi - lo)) * 4)));   // 0 empty, 1..4
+    const tp = tip(box), byYear = d3.groups(rows, (r) => r.d.getUTCFullYear());
+    const avail = box.clientWidth;
+    byYear.forEach(([Y, ds]) => {
+      if (byYear.length > 1) box.appendChild(el('div', 'hd-hm-y', String(Y)));
+      const wrap = el('div', 'hd-hm-wrap'); box.appendChild(wrap);
+      const m0 = d3.utcMonday.floor(ds[0].d), nW = d3.utcMonday.count(m0, ds[ds.length - 1].d) + 1;
+      const cell = Math.max(10, Math.min(22, Math.floor((avail - 40) / nW) - 3)), stp = cell + 3, W = 36 + nW * stp, H = 7 * stp + 20;
+      const svg = d3.select(wrap).append('svg').attr('width', W).attr('height', H).attr('viewBox', `0 0 ${W} ${H}`)
+        .attr('role', 'img').attr('aria-label', `Calendar for ${Y}: ${txt}`);
+      ['Mon', 'Wed', 'Fri', 'Sun'].forEach((t, j) => svg.append('text').attr('x', 0).attr('y', 18 + j * 2 * stp + cell / 2).attr('dy', '.32em').text(t));
+      const col = (r) => Math.round((+d3.utcMonday.floor(r.d) - +m0) / (7 * DAY));
+      svg.append('g').selectAll('rect').data(ds).join('rect')
+        .attr('x', (r) => 36 + col(r) * stp).attr('y', (r) => 18 + ((r.d.getUTCDay() + 6) % 7) * stp)
+        .attr('width', cell).attr('height', cell).attr('rx', 3)
+        .attr('class', (r) => `hd-hm-c l${level(val(r))}${r.date === R.today ? ' today' : ''}`)
+        .on('pointermove', (ev, r) => {
+          const [px, py] = d3.pointer(ev, box);
+          tp.show(px, py, d3.utcFormat('%A %-d %b %Y')(r.d), [
+            ['Workout', r.workouts ? `${r.workouts > 1 ? `${r.workouts} workouts, ` : ''}${fInt(r.train_min || 0)} min, ${f1((r.tonnage_kg || 0) / 1000)} t` : r.workouts === 0 ? 'rest' : '—'],
+            ['Steps', r.steps != null ? fInt(r.steps) : '—'],
+            ['Calories', r.kcal_in != null ? `${fInt(r.kcal_in)}${r.kcal_target ? ` of ${fInt(r.kcal_target)}` : ''}` : 'not logged'],
+            ['Sleep', r.sleep_min != null ? hm(r.sleep_min / 60) : '—']]);
+        })
+        .on('pointerleave', () => tp.hide());
+      let firsts = ds.filter((r) => r.d.getUTCDate() === 1);
+      if (!firsts.length || col(firsts[0]) - col(ds[0]) >= 3) firsts = [ds[0], ...firsts];   // no label crowding at the start
+      svg.append('g').selectAll('text').data(firsts).join('text').attr('x', (r) => 36 + col(r) * stp).attr('y', 10).text((r) => fMonS(r.d));
+    });
+    const lg = el('div', 'hd-hm-legend'); lg.appendChild(el('span', null, 'Less'));
+    [0, 1, 2, 3, 4].forEach((l) => lg.appendChild(el('i', `hd-hm-c l${l}`)));
+    lg.appendChild(el('span', null, 'More')); lg.appendChild(el('span', 'hd-hm-txt', txt));
+    box.appendChild(lg);
+  }
+  const MONV = {
+    sessions: ['Workouts', (m) => m.sessions, fInt, 0], hours: ['Hours trained', (m) => m.training_min / 60, f1, 0],
+    tonnes: ['Tonnes lifted', (m) => m.tonnage_kg / 1000, f1, 0], kcal: ['Calories per day', (m) => m.kcal, fInt, null],
+    steps: ['Steps per day (watch worn)', (m) => m.steps, fInt, 0], sleep: ['Sleep per night', (m) => m.sleep_h, hm, null],
+  };
+  function drawMonths() {
+    const R = RDATA, box = $('r-mon'), [lab, get, f, zero] = MONV[MONk];
+    const ms = R.months.map((m) => ({ ...m, d: parse(m.start), v: get(m) }));
+    if (!ms.some((m) => m.v)) return empty(box, 'No data in this period');
+    const W = box.clientWidth, H = 250;
+    const vals = ms.map((m) => m.v).filter((v) => v != null);
+    const lo = zero === 0 ? 0 : Math.floor(d3.min(vals) * 0.9);
+    const y = d3.scaleLinear([lo, d3.max(vals)], [H - 26, 30]).nice(4);
+    const svg = svgIn(box, W, H, `${lab} per month`);
+    const yt = y.ticks(4), m = { l: textW(svg, yt.map(MONk === 'sleep' ? (v) => `${v} h` : d3.format('~s'))) + 12, r: 8, b: 26 };
+    const x = d3.scaleBand(ms.map((o) => o.start), [m.l, W - m.r]).paddingInner(0.25);
+    if (x.bandwidth() > 56) x.paddingInner(1 - 56 / x.step());
+    grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, MONk === 'sleep' ? (v) => `${v} h` : d3.format('~s'), m.l);
+    const full = ms.filter((o) => !o.partial && o.v != null);
+    const dirBest = MONk === 'kcal' ? null : MONk;   // calories have no "best"
+    const best = dirBest && full.length > 1 ? full.reduce((a, b) => (b.v > a.v ? b : a)) : null;
+    svg.append('g').selectAll('path').data(ms.filter((o) => o.v != null && y(o.v) < y(lo))).join('path')
+      .attr('d', (o) => vbar(x(o.start), x.bandwidth(), y(lo), y(o.v)))
+      .style('fill', (o) => (o === best ? C.s2 : C.s1)).style('opacity', (o) => (o.partial ? 0.45 : 1));
+    if (x.bandwidth() >= 26) svg.append('g').selectAll('text').data(ms.filter((o) => o.v != null)).join('text').attr('class', 'hd-endlab')
+      .attr('x', (o) => x(o.start) + x.bandwidth() / 2).attr('y', (o) => y(o.v) - 5).attr('text-anchor', 'middle').text((o) => f(o.v));
+    const every = Math.ceil(ms.length / Math.max(2, Math.floor((W - m.l) / 46)));
+    const multiYear = ms[0].d.getUTCFullYear() !== ms[ms.length - 1].d.getUTCFullYear();
+    xAxis(svg, d3.axisBottom(x).tickValues(ms.filter((o, i) => i % every === 0).map((o) => o.start)).tickFormat((s) => (multiYear ? fMonY : fMonS)(parse(s))), H - m.b);
+    const tp = tip(box);
+    svg.append('g').selectAll('rect').data(ms).join('rect').attr('x', (o) => x(o.start) - (x.step() - x.bandwidth()) / 2).attr('width', x.step()).attr('height', H - m.b).attr('fill', 'transparent')
+      .on('pointermove', (ev, o) => {
+        const [px, py] = d3.pointer(ev, box);
+        tp.show(px, py, fMonL(o.d) + (o.partial ? ` (${o.days} days)` : ''), [
+          ['Workouts', fInt(o.sessions)], ['Hours', f1(o.training_min / 60)], ['Tonnes', f1(o.tonnage_kg / 1000)], ['Records', fInt(o.prs)],
+          ['Calories per day', fmt(o.kcal, fInt)], ['Steps per day', fmt(o.steps, fInt)], ['Sleep', o.sleep_h != null ? hm(o.sleep_h) : '—']]);
+      })
+      .on('pointerleave', () => tp.hide());
+    $('r-mon-sub').textContent = `${lab}. Pale bars are months the period only partly covers.${best ? ` Orange: best full month, ${fMonL(best.d)}.` : ''}`;
+  }
+  function drawTopEx() {
+    const top = RDATA.top_exercises, box = $('r-top');
+    if (!top.length) return empty(box, 'No workouts in this period');
+    const max = top[0].sets;
+    box.replaceChildren(...top.map((t) => {
+      const r = el('div', 'hd-hrow'), bar = el('div', 'hd-hbar'), i = el('i');
+      i.style.width = `${(t.sets / max) * 100}%`; bar.appendChild(i);
+      r.append(exLink(t.title), bar, el('span', 'hd-hval', `${fInt(t.sets)} sets`)); return r;
+    }));
+  }
+  function drawRStrength() {
+    const box = $('r-str'), S2 = RDATA.strength.filter((s) => s.start_kg || s.end_kg);
+    if (!S2.length) return empty(box, 'No main-lift sessions in this period');
+    box.replaceChildren(...S2.map((s) => {
+      const r = el('div', 'hd-goal-r hd-strow');
+      const a = el('span'); a.appendChild(s.title ? exLink(s.title, s.lift) : el('b', null, s.lift));
+      a.appendChild(el('span', null, `  ${fmt(s.start_kg, fInt)} → ${fmt(s.end_kg, fInt)} kg`));
+      const d = s.start_kg && s.end_kg ? s.end_kg - s.start_kg : null;
+      const c = el('span', `hd-chip ${d == null ? 'n' : d > 1 ? 'g' : d < -1 ? 'b' : 'n'}`, `${d == null ? '—' : `${fS1(d)} kg`} · ${s.records} record${s.records === 1 ? '' : 's'}`);
+      r.append(a, c); return r;
+    }));
+  }
+  function drawFacts() {
+    const F = RDATA.facts, box = $('r-facts');
+    const t = (h) => `${Math.floor(h)}:${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+    const items = [
+      F.favourite_day && [F.favourite_day, `favourite training day, ${F.favourite_day_workouts} workouts`],
+      F.usual_start != null && [t(F.usual_start), 'usual start time (median)'],
+      F.longest_run_weeks != null && (F.longest_run_weeks
+        ? [`${F.longest_run_weeks} week${F.longest_run_weeks === 1 ? '' : 's'}`, `longest run of weeks with ${F.run_target}+ workouts (your weekly target)`]
+        : ['No week', `reached your target of ${F.run_target} workouts`]),
+      F.longest_workout_min && [`${F.longest_workout_min} min`, `longest workout, ${fDateLong(parse(F.longest_workout_date))}`],
+      F.heaviest_week && [`${f1(F.heaviest_week_kg / 1000)} t`, `heaviest week, ${fDateLong(parse(F.heaviest_week))}`],
+      F.weekend_kcal_diff != null && [`${fSInt(F.weekend_kcal_diff)} kcal`, 'on weekend days compared with weekdays'],
+    ].filter(Boolean);
+    if (!items.length) return empty(box, 'Not enough data in this period');
+    box.replaceChildren(...items.map(([b, s]) => { const d = el('div'); d.append(el('b', null, b), el('span', null, s)); return d; }));
+  }
+  $('r-year').addEventListener('click', () => setPeriod(`y${parse(DATA.today).getUTCFullYear()}`));
 
   // ---- settings tab ------------------------------------------------------------------
   // GET /api/settings describes the fields; values saved here win over config.toml.
@@ -1714,7 +1892,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${r.status}`);
       SET = body; drawSettings(false); setMsg('Saved. The dashboard now uses these values.', 'g');
-      exForget(); CDATA = null;
+      exForget(); CDATA = null; RDATA = null;
       load();
     } catch (e) { setMsg(`Not saved: ${e.message.replace(/^Not saved: /, '')}`, 'b'); } finally { btn.disabled = false; }
   });

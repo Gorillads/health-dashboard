@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from healthdash import settings
 from healthdash.config import Config, get_secrets
 from healthdash.db import connect, migrate
-from healthdash.metrics import compare, dashboard, exercises
+from healthdash.metrics import compare, dashboard, exercises, recap
 from healthdash.metrics.period import PeriodError
 
 log = logging.getLogger(__name__)
@@ -120,6 +120,19 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
         try:
             return compare.build(conn, settings.effective(conn, cfg), today(),
                                  (a_start, a_end), (b_start, b_end))
+        except PeriodError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        finally:
+            conn.close()
+
+    @app.get("/api/recap")
+    def get_recap(period: str | None = None, start: date | None = None,
+                  end: date | None = None, cmp: str = "prev"):
+        """The Recap tab for a period (same parameters as /api/dashboard)."""
+        conn = db()
+        try:
+            return recap.build(conn, settings.effective(conn, cfg), today(), period, start,
+                               end, cmp)
         except PeriodError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
         finally:

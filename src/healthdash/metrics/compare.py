@@ -14,7 +14,7 @@ from healthdash.metrics import calc, load, period
 from healthdash.metrics.period import PeriodError
 
 MAX_DAYS = 400        # a period longer than this is refused (the page offers up to a year)
-DAY_KEYS = ("kcal_in", "protein_g", "carbs_g", "fat_g", "trend_kg", "weight_kg", "steps",
+DAY_KEYS = ("kcal_in", "kcal_target", "protein_g", "carbs_g", "fat_g", "trend_kg", "weight_kg", "steps",
             "kcal_out", "resting_hr", "hrv_ms", "sleep_min")
 
 

@@ -19,7 +19,8 @@ optional (backup data only).
 | V2 | Overview: shared timeline, goal weight with ETA, weekly targets, strength goals | done |
 | Settings | Settings tab: goals, targets, lifts, profile edited in the app | done |
 | V3 | Compare tab (A/B periods, metrics over time, exercises side by side), exercise view on Training | done |
-| V4-V5 | Recap; correlations | planned |
+| V4 | Recap tab: big numbers, calendar heatmap, month by month, top exercises, strength, patterns | done |
+| V5 | Correlations | planned |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -181,7 +182,7 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 | Training | One exercise in detail (pick it, or click an exercise name anywhere): best and change in e1RM, progress chart with records and goal, sets per week, records, recent sessions. Then sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
 | Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
 | Compare | Two weeks, months or 4-week blocks side by side (all 16 stats with change), A and B by day, metrics over time (pick up to 4), exercises side by side (pick up to 4) |
-| Recap | Placeholder for V4 |
+| Recap | A look back over the period (pick a year for a yearly recap): big numbers with change, a calendar of every day (training, steps, calories on target or sleep), month-by-month bars, most trained exercises, main-lift strength start to end, and patterns |
 | Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
 | Settings | Goals, targets, profile, TDEE and training settings, edited in the app (see below) |
 
@@ -197,6 +198,18 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 API: `GET /api/compare?a_start=&a_end=&b_start=&b_end=` (dates; at most 400 days each),
 `GET /api/exercises` (all exercises, most sets first) and
 `GET /api/exercises/detail?title=...&title=...` (sessions, records and goal, up to 6).
+
+### Recap
+
+| Part | How it works |
+|---|---|
+| Big numbers | Totals for the period, with the change against the comparison chosen at the top. Steps are summed over all days; the distance uses 0.75 m a step. |
+| Every day | One square per day. Training: minutes (any workout counts as at least light). Steps: days with the watch worn, 1,000 to 15,000+. Calories: dark within 10% of the day's target, light when logged but off target. Sleep: 5.5 to 9 h. |
+| Month by month | Calendar months clipped to the period; pale bars are partial months. Orange marks the best full month (not for calories, which have no better direction). |
+| Strength | Per main lift: best e1RM in the first and the last 4 weeks of the period, and records set. |
+| Worth knowing | Favourite training day, usual start time (median, local time), longest run of weeks reaching your weekly workout target, longest workout, heaviest week, weekend vs weekday calories. |
+
+API: `GET /api/recap` with the same `period`, `start`, `end` and `cmp` parameters as `/api/dashboard`.
 
 ### Settings tab
 
@@ -338,7 +351,7 @@ src/healthdash/
   db/                  connection, migrations (PRAGMA user_version), raw payload store
   adapters/            one package per source (base.py defines the contract)
   metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py,
-                       compare.py, exercises.py), periods (period.py), goals (goals.py)
+                       compare.py, exercises.py, recap.py), periods (period.py), goals (goals.py)
   web/                 FastAPI app and the static page
 tests/                 pytest; fixtures are synthetic or anonymised, never real exports
 ```
