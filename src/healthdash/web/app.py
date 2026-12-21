@@ -17,7 +17,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from fastapi import FastAPI, Header, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -25,7 +25,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from healthdash import settings
 from healthdash.config import Config, get_secrets
 from healthdash.db import connect, migrate
-from healthdash.metrics import dashboard
+from healthdash.metrics import compare, dashboard, exercises
 from healthdash.metrics.period import PeriodError
 
 log = logging.getLogger(__name__)
@@ -112,6 +112,38 @@ def create_app(cfg: Config, *, syncers: list[tuple[str, Callable]] | None = None
             conn.close()
         out["google"] = google_state(cfg, auth["error"])
         return out
+
+    @app.get("/api/compare")
+    def get_compare(a_start: date, a_end: date, b_start: date, b_end: date):
+        """Two periods side by side: stats and one row per day for each."""
+        conn = db()
+        try:
+            return compare.build(conn, settings.effective(conn, cfg), today(),
+                                 (a_start, a_end), (b_start, b_end))
+        except PeriodError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
+        finally:
+            conn.close()
+
+    @app.get("/api/exercises")
+    def get_exercises():
+        conn = db()
+        try:
+            eff = settings.effective(conn, cfg)
+            return {"exercises": exercises.catalog(conn),
+                    "main_lifts": eff.training.main_lifts,
+                    "e1rm_max_reps": eff.training.e1rm_max_reps}
+        finally:
+            conn.close()
+
+    @app.get("/api/exercises/detail")
+    def get_exercise_detail(title: list[str] = Query(default=[])):  # noqa: B008
+        """Sessions, records and goal for up to 6 exercises (repeat ?title=)."""
+        conn = db()
+        try:
+            return exercises.detail(conn, settings.effective(conn, cfg), title)
+        finally:
+            conn.close()
 
     @app.get("/api/settings")
     def get_settings():

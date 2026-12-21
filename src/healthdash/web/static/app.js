@@ -525,8 +525,8 @@
     const body = tbl.createTBody();
     P.forEach((p) => {
       const tr = body.insertRow();
-      [fDate(parse(p.date)), p.exercise, `${fG(p.weight_kg)} kg × ${fG(p.reps)}`, `${f1(p.e1rm)} kg`, `+${f1(p.e1rm - p.prev_e1rm)} kg`]
-        .forEach((v, i) => { const td = tr.insertCell(); td.textContent = v; if (i === 4) td.className = 'hd-good'; });
+      [fDate(parse(p.date)), exLink(p.exercise), `${fG(p.weight_kg)} kg × ${fG(p.reps)}`, `${f1(p.e1rm)} kg`, `+${f1(p.e1rm - p.prev_e1rm)} kg`]
+        .forEach((v, i) => { const td = tr.insertCell(); if (v instanceof Node) td.appendChild(v); else td.textContent = v; if (i === 4) td.className = 'hd-good'; });
     });
   }
 
@@ -889,7 +889,7 @@
   function goalRow(label, value, frac) {
     const g = document.createElement('div'); g.className = 'hd-goal';
     const r = document.createElement('div'); r.className = 'hd-goal-r';
-    const a = document.createElement('span'); a.textContent = label;
+    const a = document.createElement('span'); if (label instanceof Node) a.appendChild(label); else a.textContent = label;
     const b = document.createElement('b'); b.textContent = value;
     r.append(a, b);
     const t = document.createElement('div'); t.className = 'hd-track';
@@ -935,7 +935,8 @@
       cols.push(goalCol('Strength goals (e1RM)', G.strength.map((s) => {
         const txt = s.current_kg == null ? `no sessions in 4 weeks / ${fInt(s.goal_kg)} kg`
           : `${fInt(s.current_kg)} / ${fInt(s.goal_kg)} kg` + ({ reached: ', reached', on_track: `, about ${Math.ceil(s.weeks_to_go)} weeks`, flat: ', flat lately', too_little_data: '' }[s.status] || '');
-        return goalRow(s.lift, txt, s.progress);
+        const t = (DATA.main_lifts[s.lift] || [])[0];
+        return goalRow(t ? exLink(t, s.lift) : s.lift, txt, s.progress);
       }), 'Current: best e1RM of the last 4 weeks. Weeks to go: straight line through the last 12 weekly bests.'));
     }
     $('goals').replaceChildren(...cols);
@@ -1006,6 +1007,11 @@
       try { drawTimeline(el, DATA); } catch (e) { console.error('timeline', e); empty(el, 'This chart could not be drawn.'); }
     }
     if (S.tab === 'nutrition') safe('tdee', () => drawTdeeTable(DATA));
+    if (S.tab === 'compare') {
+      if (!CDATA) { safe('cmpctl', fillCmp); fetchCompare(); } else safe('compare', drawCompare);
+      safe('mt', drawMT); safeAsync('excmp', drawExCmp);
+    }
+    if (S.tab === 'training') safeAsync('exercise', drawExercise);
     if (S.tab === 'training') safe('prs', () => drawPrs(DATA));
     (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => {
       const el = $(id);
@@ -1078,8 +1084,429 @@
     } catch (e) {
       st.textContent = `Sync failed: ${e.message}`;
     } finally {
+      exForget(); CDATA = null;
       await load(); btn.disabled = false;
     }
+  });
+
+  // ---- shared bits for Compare and the exercise view --------------------------------------
+  const SER4 = [C.s1, C.s2, C.s3, 'var(--s4)'];
+  const fS1 = d3.format('+.1f'), fWkDate = d3.utcFormat('%-d %b %Y');
+  const DAY = 864e5;
+  function segs(box, list, cur, cb) {
+    box.replaceChildren(...list.map(([k, l]) => {
+      const b = el('button', null, l); b.type = 'button'; b.setAttribute('aria-pressed', String(k === cur));
+      b.addEventListener('click', () => cb(k)); return b;
+    }));
+  }
+  function picks(box, items, sel, max, cb) {
+    box.replaceChildren(...items.map(([k, l]) => {
+      const on = sel.includes(k), b = el('button', null, l); b.type = 'button';
+      b.setAttribute('aria-pressed', String(on));
+      b.disabled = !on && sel.length >= max;
+      b.addEventListener('click', () => { const i = sel.indexOf(k); if (i >= 0) { if (sel.length > 1) sel.splice(i, 1); } else if (sel.length < max) sel.push(k); cb(); });
+      return b;
+    }));
+  }
+  function exLink(title, text) {
+    const b = el('button', 'hd-exlink', text || title); b.type = 'button'; b.dataset.ex = title;
+    b.title = `Open ${title} on the Training tab`; return b;
+  }
+  function legend(box, items) {
+    box.replaceChildren(...items.map(([c, label]) => {
+      const s = el('span'), i = el('i', 'hd-sw'); i.style.background = c;
+      s.append(i, typeof label === 'string' ? document.createTextNode(label) : label); return s;
+    }));
+  }
+  function table(tbl, head, rows) {
+    tbl.replaceChildren();
+    const h = tbl.createTHead().insertRow();
+    head.forEach((t) => { const th = el('th', null, t); h.appendChild(th); });
+    const body = tbl.createTBody();
+    rows.forEach((cells) => {
+      const tr = body.insertRow();
+      cells.forEach((c) => { const td = tr.insertCell(); if (c instanceof Node) td.appendChild(c); else td.textContent = c; });
+    });
+  }
+  // Lines on a shared x (numbers: ms or day index). series: [{name, color, pts: [{x, v}]}].
+  function lines(box, series, o) {
+    const all = series.flatMap((s) => s.pts).filter((p) => p.v != null);
+    if (!all.length) return empty(box, o.none || 'No data in this range');
+    const W = box.clientWidth, H = o.H || 260;
+    const xs = [...new Set(series.flatMap((s) => s.pts.map((p) => p.x)))].sort((a, b) => a - b);
+    let ext = d3.extent([...all.map((p) => p.v), ...(o.refs || []).map((r) => r.v), ...(o.zero ? [0] : [])]);
+    if (ext[0] === ext[1]) ext = [ext[0] - 1, ext[1] + 1];
+    const y = d3.scaleLinear(ext, [H - 26, 12]).nice(5);
+    const svg = svgIn(box, W, H, o.label);
+    const yt = o.ticks || y.ticks(5), m = { l: textW(svg, yt.map(o.f)) + 12, r: 12, b: 26 };
+    const x = d3.scaleLinear(o.xDomain || d3.extent(xs), [m.l, W - m.r]);
+    if (!o.xDomain && xs.length === 1) x.domain([xs[0] - 1, xs[0] + 1]);
+    grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, o.f, m.l);
+    const n = Math.max(2, Math.floor((W - m.l - m.r) / 80));
+    const tv = o.xDomain ? x.ticks(n) : xs.filter((v, i) => i % Math.ceil(xs.length / n) === 0);
+    xAxis(svg, d3.axisBottom(x).tickValues(tv).tickFormat(o.xf), H - m.b);
+    (o.refs || []).forEach((r) => {
+      svg.append('line').attr('class', 'hd-ref').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(r.v)).attr('y2', y(r.v));
+      svg.append('text').attr('x', W - m.r).attr('y', y(r.v) - 5).attr('text-anchor', 'end').text(r.label);
+    });
+    series.forEach((s) => {
+      svg.append('path').datum(s.pts).attr('fill', 'none').style('stroke', s.color).attr('stroke-width', 2.2)
+        .attr('d', d3.line().defined((p) => p.v != null).x((p) => x(p.x)).y((p) => y(p.v)));
+      if (o.dots !== false && xs.length <= 60) {
+        svg.append('g').selectAll('circle').data(s.pts.filter((p) => p.v != null)).join('circle')
+          .attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.v)).attr('r', 3).style('fill', s.color);
+      }
+    });
+    if (o.marks) svg.append('g').selectAll('circle').data(o.marks).join('circle').attr('cx', (p) => x(p.x)).attr('cy', (p) => y(p.v))
+      .attr('r', 5).style('fill', C.s2).style('stroke', 'var(--bg)').attr('stroke-width', 1.5);
+    const tp = tip(box), line = svg.append('line').attr('class', 'hd-cross').attr('y1', 8).attr('y2', H - m.b).style('opacity', 0);
+    svg.append('rect').attr('x', m.l).attr('width', Math.max(0, W - m.l - m.r)).attr('height', H - m.b).attr('fill', 'transparent')
+      .on('pointermove', (ev) => {
+        const [px, py] = d3.pointer(ev, svg.node()); const xv = xs[d3.minIndex(xs, (v) => Math.abs(x(v) - px))];
+        line.attr('x1', x(xv)).attr('x2', x(xv)).style('opacity', 1);
+        tp.show(x(xv), py, o.tipTitle(xv), series.map((s) => { const p = s.pts.find((q) => q.x === xv); return [s.name, p && p.v != null ? o.tipF(p.v, s, p) : '—', s.color]; }));
+      })
+      .on('pointerleave', () => { line.style('opacity', 0); tp.hide(); });
+    return { x, y };
+  }
+  function mondays(a, b) {   // Monday dates (UTC) covering [a, b]
+    const out = []; for (let d = d3.utcMonday.floor(a); d <= b; d = d3.utcDay.offset(d, 7)) out.push(d); return out;
+  }
+
+  // ---- compare: two periods ------------------------------------------------------------
+  const CMP = { mode: store.get('cmode', 'w'), a: -1, b: 0, m1: 'kcal_in', m2: 'trend_chg' };
+  let CDATA = null, cseq = 0;
+  const fMon = d3.utcFormat('%B %Y');
+  function cmpOptions() {
+    if (!DATA || !DATA.period.first_date) return [];
+    const today = parse(DATA.today), first = parse(DATA.period.first_date), out = [];
+    const so = (e) => (e >= today ? ' (so far)' : '');
+    if (CMP.mode === 'w') {
+      for (let mon = d3.utcMonday.floor(today); mon >= d3.utcMonday.floor(first) && out.length < 160; mon = d3.utcDay.offset(mon, -7)) {
+        const sun = d3.utcDay.offset(mon, 6);
+        out.push([mon, sun, `Week ${fWk(mon)}, ${fDate(mon)} to ${fWkDate(sun)}${so(sun)}`, `Week ${fWk(mon)}`]);
+      }
+    } else if (CMP.mode === 'm') {
+      for (let s = d3.utcMonth.floor(today); s >= d3.utcMonth.floor(first) && out.length < 60; s = d3.utcMonth.offset(s, -1)) {
+        const e = d3.utcDay.offset(d3.utcMonth.offset(s, 1), -1);
+        out.push([s, e, fMon(s) + so(e), fMon(s)]);
+      }
+    } else {
+      for (let e = today; d3.utcDay.offset(e, -27) >= d3.utcDay.offset(first, -27) && out.length < 40; e = d3.utcDay.offset(e, -28)) {
+        const s = d3.utcDay.offset(e, -27);
+        out.push([s, e, `${fDate(s)} to ${fWkDate(e)}`, `${fDate(s)} to ${fDate(e)}`]);
+      }
+    }
+    return out;
+  }
+  // The newest option is skipped as "latest" while it is too young to say much.
+  function latest(o) {
+    if (o.length < 2) return 0;
+    const days = d3.utcDay.count(o[0][0], parse(DATA.today)) + 1;
+    return days < { w: 3, m: 7, b: 14 }[CMP.mode] ? 1 : 0;
+  }
+  function fillCmp() {
+    const o = cmpOptions();
+    if (CMP.a < 0) { CMP.a = latest(o); CMP.b = CMP.a + 1; }
+    CMP.a = Math.min(CMP.a, Math.max(0, o.length - 1)); CMP.b = Math.min(CMP.b, Math.max(0, o.length - 1));
+    ['ca', 'cb'].forEach((id, j) => {
+      const s = $(id);
+      s.replaceChildren(...o.map((x, i) => { const op = el('option', null, x[2]); op.value = String(i); return op; }));
+      s.value = String(j ? CMP.b : CMP.a);
+    });
+    segs($('cmode'), [['w', 'Weeks'], ['m', 'Months'], ['b', '4-week blocks']], CMP.mode, (k) => { CMP.mode = k; store.set('cmode', k); CMP.a = -1; fillCmp(); fetchCompare(); });
+    $('cq2').textContent = `Latest vs a year earlier`;
+    $('cq2').disabled = o.length <= latest(o) + ({ w: 52, m: 12, b: 13 }[CMP.mode]);
+  }
+  async function fetchCompare() {
+    const o = cmpOptions(); if (o.length < 1) { $('cmp-find').textContent = 'No data to compare yet'; return; }
+    const A = o[CMP.a], B = o[CMP.b], my = ++cseq;
+    const q = new URLSearchParams({ a_start: fIso(A[0]), a_end: fIso(A[1]), b_start: fIso(B[0]), b_end: fIso(B[1]) });
+    try {
+      const r = await fetch('/api/compare?' + q); const body = await r.json();
+      if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
+      if (my !== cseq) return;
+      CDATA = { ...body, la: A[3], lb: B[3] };
+      safe('compare', drawCompare);
+    } catch (e) { $('cmp-find').textContent = `Could not compare: ${e.message}`; }
+  }
+  // Totals (workouts, volume, ...) are compared per day when the two periods differ in length.
+  function cmpVal(t, s) { return s[t.k]; }
+  function drawCompare() {
+    const D = CDATA; if (!D) return;
+    const sa = D.a.stats, sb = D.b.stats, uneven = sa.days !== sb.days;
+    const rows = TILES.map((t) => {
+      const a = cmpVal(t, sa), b = cmpVal(t, sb);
+      const fair = t.tot && uneven && a != null && b != null;
+      const dl = delta(t, fair ? a / sa.days : a, fair ? b / sb.days : b);
+      const name = el('span', null, t.l); if (t.u) name.appendChild(el('span', 'hd-unit', ` ${t.u}`));
+      const chip = el('span', `hd-chip ${dl ? dl.cls : 'n'}`, dl ? `${dl.arrow} ${dl.txt}${fair ? ' per day' : ''}` : '—');
+      const bar = el('div', 'hd-dv'); bar.setAttribute('role', 'img');
+      if (dl && b && t.k !== 'weight_kg') {
+        const rel = Math.max(-0.5, Math.min(0.5, ((fair ? a / sa.days : a) - (fair ? b / sb.days : b)) / Math.abs(fair ? b / sb.days : b)));
+        const i = el('i'); i.className = dl.cls; i.style.left = `${rel < 0 ? 50 + rel * 100 : 50}%`; i.style.width = `${Math.abs(rel) * 100}%`;
+        bar.appendChild(i); bar.setAttribute('aria-label', dl.txt);
+      } else bar.setAttribute('aria-label', 'not shown');
+      return [name, a == null ? '—' : t.f(a), b == null ? '—' : t.f(b), chip, bar];
+    });
+    table($('cmp-table'), ['Stat', `A: ${D.la}`, `B: ${D.lb}`, 'A vs B', 'Change (±50% scale)'], rows);
+    $('cmp-note').textContent = `A: ${fDateLong(parse(D.a.start))} to ${fDateLong(parse(D.a.end))} (${sa.days} days). B: ${fDateLong(parse(D.b.start))} to ${fDateLong(parse(D.b.end))} (${sb.days} days).`
+      + (uneven ? ' The periods differ in length, so totals are compared per day.' : '') + ' Green is the better direction, red the worse; grey has no better direction.';
+    const bits = [];
+    if (sa.kcal != null && sb.kcal != null) bits.push(Math.abs(sa.kcal - sb.kcal) < 25 ? 'ate about the same' : `ate ${fInt(Math.abs(sa.kcal - sb.kcal))} kcal a day ${sa.kcal > sb.kcal ? 'more' : 'less'}`);
+    if (sa.tonnage_kg != null && sb.tonnage_kg != null) { const d = sa.tonnage_kg / sa.days * 7 - sb.tonnage_kg / sb.days * 7; bits.push(Math.abs(d) < 100 ? 'lifted about the same' : `lifted ${f1(Math.abs(d) / 1000)} t a week ${d > 0 ? 'more' : 'less'}`); }
+    const wc = sa.weight_change_kg;
+    if (wc != null) bits.push(Math.abs(wc) < 0.05 ? 'weight held steady' : `weight ${wc > 0 ? 'rose' : 'fell'} ${f1(Math.abs(wc))} kg${sb.weight_change_kg != null ? ` (B: ${fS1(sb.weight_change_kg)} kg)` : ''}`);
+    $('cmp-find').textContent = bits.length ? `In ${D.la} you ${bits.join(', ')} compared with ${D.lb}` : `${D.la} compared with ${D.lb}`;
+    drawOverlay('cc1', 'cs1', 'm1'); drawOverlay('cc2', 'cs2', 'm2');
+  }
+  const OVM = {
+    kcal_in: ['Calories in, kcal', (r) => r.kcal_in, fInt],
+    protein_g: ['Protein, g', (r) => r.protein_g, fInt],
+    trend_chg: ['Trend weight change since day 1, kg', (r, r0) => (r.trend_kg != null && r0 != null ? r.trend_kg - r0 : null), fS2],
+    steps: ['Steps (watch worn)', (r) => (r.steps >= 1000 ? r.steps : null), fInt],
+    kcal_out: ['Burned (watch), kcal', (r) => (r.steps >= 1000 ? r.kcal_out : null), fInt],
+    sleep: ['Sleep, hours', (r) => (r.sleep_min != null ? r.sleep_min / 60 : null), f1],
+    cum_min: ['Training time so far, min', null, fInt, 'train_min'],
+    cum_ton: ['Volume lifted so far, t', null, (v) => f1(v), 'tonnage_kg', 1000],
+    cum_sets: ['Working sets so far', null, fInt, 'sets'],
+    resting_hr: ['Resting heart rate, bpm', (r) => r.resting_hr, fInt],
+    hrv_ms: ['HRV, ms', (r) => r.hrv_ms, fInt],
+  };
+  function ovSeries(days, key) {
+    const [, get, , cum, div] = OVM[key];
+    if (cum) { let t = 0; return days.map((r, j) => ({ x: j, v: r[cum] == null ? null : (t += r[cum]) / (div || 1), d: r.date })); }
+    const r0 = days.map((r) => r.trend_kg).find((v) => v != null);
+    return days.map((r, j) => ({ x: j, v: get(r, r0), d: r.date }));
+  }
+  function drawOverlay(boxId, selId, key) {
+    const D = CDATA, sel = $(selId);
+    if (!sel.childElementCount) {
+      sel.replaceChildren(...Object.entries(OVM).map(([k, v]) => { const o = el('option', null, v[0]); o.value = k; return o; }));
+      sel.addEventListener('change', () => { CMP[key] = sel.value; drawOverlay(boxId, selId, key); });
+    }
+    sel.value = CMP[key];
+    const [lab, , f] = OVM[CMP[key]];
+    legend($(boxId + '-leg'), [[C.s1, `A: ${D.la}`], [C.s2, `B: ${D.lb}`]]);
+    const sa = ovSeries(D.a.days, CMP[key]), sb = ovSeries(D.b.days, CMP[key]);
+    lines($(boxId), [{ name: `A ${D.la}`, color: C.s1, pts: sa }, { name: `B ${D.lb}`, color: C.s2, pts: sb }], {
+      label: `${lab}, period A and B by day`, f, xf: (v) => `Day ${v + 1}`, H: 230, zero: !!OVM[CMP[key]][3],
+      tipTitle: (v) => `Day ${v + 1}`,
+      tipF: (v, s, p) => `${f(v)} · ${fDate(parse(p.d))}`,
+      none: 'No data for this measure in either period',
+    });
+  }
+  $('ca').addEventListener('change', (e) => { CMP.a = +e.target.value; fetchCompare(); });
+  $('cb').addEventListener('change', (e) => { CMP.b = +e.target.value; fetchCompare(); });
+  $('cq1').addEventListener('click', () => { CMP.a = -1; fillCmp(); fetchCompare(); });
+  $('cq2').addEventListener('click', () => { const L = latest(cmpOptions()); CMP.a = L; CMP.b = L + { w: 52, m: 12, b: 13 }[CMP.mode]; fillCmp(); fetchCompare(); });
+
+  // ---- compare: metrics over time (follows the period at the top) ---------------------
+  const MT = [
+    ['kcal', 'Calories in', 'kcal/day', fInt, 'kcal_in'], ['prot', 'Protein', 'g/day', fInt, 'protein_g'],
+    ['carbs', 'Carbs', 'g/day', fInt, 'carbs_g'], ['fat', 'Fat', 'g/day', fInt, 'fat_g'],
+    ['trend', 'Trend weight', 'kg', f1, null], ['burn', 'Burned (watch)', 'kcal/day', fInt, null],
+    ['steps', 'Steps', 'per day', fInt, null], ['sleep', 'Sleep', 'h', f1, null],
+    ['rhr', 'Resting HR', 'bpm', fInt, 'resting_hr'], ['hrv', 'HRV', 'ms', fInt, 'hrv_ms'],
+    ['min', 'Training time', 'min/week', fInt, null], ['ton', 'Volume lifted', 't/week', f1, null], ['sets', 'Working sets', 'per week', fInt, null],
+  ].map(([k, l, u, f, src]) => ({ k, l, u, f, src }));
+  const MTk = Object.fromEntries(MT.map((m) => [m.k, m]));
+  const MTsel = (store.get('mt', 'kcal,trend,min')).split(',').filter((k) => MTk[k]).slice(0, 4);
+  if (!MTsel.length) MTsel.push('kcal', 'trend');
+  let MTmode = store.get('mtmode', 'one');
+  function mtValue(k, ds, tr) {
+    const m = MTk[k], mean = (f) => { const v = ds.map(f).filter((x) => x != null); return v.length ? d3.mean(v) : null; };
+    if (m.src) return mean((r) => r.day[m.src]);
+    if (k === 'trend') { const v = ds.map((r) => r.day.trend_kg).filter((x) => x != null); return v.length ? v[v.length - 1] : null; }
+    if (k === 'burn') return mean((r) => (r.day.steps >= 1000 ? r.day.kcal_out : null));
+    if (k === 'steps') return mean((r) => (r.day.steps >= 1000 ? r.day.steps : null));
+    if (k === 'sleep') return mean((r) => (r.day.sleep_min != null ? r.day.sleep_min / 60 : null));
+    const past = ds.filter((r) => r.date < tr);
+    if (past.length < 4) return null;   // a per-week rate from 1-3 days swings wildly
+    const per = { min: 'minutes', ton: 'tonnage_kg', sets: 'working_sets' }[k];
+    const tot = d3.sum(past, (r) => d3.sum(r.ses, (s) => s[per] || 0)) * 7 / past.length;
+    return k === 'ton' ? tot / 1000 : tot;
+  }
+  function drawMT() {
+    const D = DATA, P = D.period, box = $('mt');
+    picks($('mt-pick'), MT.map((m) => [m.k, m.l]), MTsel, 4, () => { store.set('mt', MTsel.join(',')); drawMT(); });
+    segs($('mt-mode'), [['one', 'One chart'], ['own', 'Own scales']], MTmode, (k) => { MTmode = k; store.set('mtmode', k); drawMT(); });
+    const pe = parse(P.end), span = d3.utcDay.count(parse(P.start), pe) + 1;
+    const a = span < 28 ? parse(P.chart_start) : parse(P.start), n = d3.utcDay.count(a, pe) + 1, daily = n <= 120;
+    const byDay = new Map(D.daily.map((r) => [r.date, r])), ses = d3.group(D.sessions, (s) => s.date), tr = parse(D.today);
+    const days = d3.range(n).map((i) => { const d = d3.utcDay.offset(a, i), k = fIso(d); return { date: d, day: byDay.get(k) || {}, ses: ses.get(k) || [] }; });
+    const buckets = daily ? days.map((r, i) => [r.date, days.slice(Math.max(0, i - 6), i + 1)])
+      : d3.groups(days, (r) => +d3.utcMonday.floor(r.date)).map(([w, rs]) => [new Date(w), rs]);
+    const rows = buckets.map(([d, ds]) => { const r = { x: +d }; MTsel.forEach((k) => { r[k] = mtValue(k, ds, tr); }); return r; });
+    const sel = MTsel.map((k) => MTk[k]);
+    $('mt-sub').textContent = `${daily ? 'Each point is the 7 days up to that date, so day-to-day noise is smoothed out.' : 'Each point is one Monday-to-Sunday week.'}${span < 28 ? ' The period is short, so this shows the last 12 weeks.' : ''} ${MTmode === 'one' ? 'Each line runs from its own lowest to its own highest value, so different units fit on one chart. Hover for the real numbers.' : 'Each measure has its own row and scale, on the same dates.'}`;
+    legend($('mt-leg'), sel.map((s, j) => [SER4[j], `${s.l}, ${s.u}`]));
+    const tipT = (v) => (daily ? `7 days to ${fDateLong(new Date(v))}` : `Week of ${fDateLong(new Date(v))}`);
+    if (!rows.some((r) => sel.some((s) => r[s.k] != null))) return empty(box, 'No data in this period');
+    if (MTmode === 'one') {
+      const ext = Object.fromEntries(sel.map((s) => [s.k, d3.extent(rows, (r) => r[s.k])]));
+      const norm = (s, v) => { const [lo, hi] = ext[s.k]; return v == null ? null : hi > lo ? (v - lo) / (hi - lo) : 0.5; };
+      lines(box, sel.map((s, j) => ({ name: s.l, color: SER4[j], s, pts: rows.map((r) => ({ x: r.x, v: norm(s, r[s.k]), raw: r[s.k] })) })), {
+        label: `${sel.map((s) => s.l).join(', ')} over time, each on its own range`, H: 300, dots: false, ticks: [0, 0.5, 1],
+        f: (v) => ({ 0: 'Lowest', 0.5: 'Middle', 1: 'Highest' }[v] ?? ''), xf: (v) => fDate(new Date(v)),
+        tipTitle: tipT, tipF: (v, se, p) => `${se.s.f(p.raw)} ${se.s.u}`,
+      });
+    } else {
+      box.replaceChildren();
+      sel.forEach((s, j) => {
+        const sub = el('div', 'hd-subchart'); sub.appendChild(el('div', 'hd-subchart-h', `${s.l}, ${s.u}`));
+        const c = el('div', 'hd-chart hd-chart-auto'); sub.appendChild(c); box.appendChild(sub);
+        lines(c, [{ name: s.l, color: SER4[j], pts: rows.map((r) => ({ x: r.x, v: r[s.k] })) }], {
+          label: `${s.l} over time`, H: 130, dots: false, f: s.f, xf: (v) => fDate(new Date(v)), tipTitle: tipT, tipF: (v) => `${s.f(v)} ${s.u}`,
+        });
+      });
+    }
+  }
+
+  // ---- exercises: list, detail cache, side by side ------------------------------------
+  let EXCAT = null; const EXD = new Map();
+  async function exCatalog() {
+    if (!EXCAT) { const r = await fetch('/api/exercises'); EXCAT = await r.json(); }
+    return EXCAT;
+  }
+  async function exDetail(titles) {
+    const need = titles.filter((t) => !EXD.has(t));
+    if (need.length) {
+      const q = new URLSearchParams(); need.forEach((t) => q.append('title', t));
+      const r = await fetch('/api/exercises/detail?' + q); const body = await r.json();
+      Object.entries(body).forEach(([t, v]) => EXD.set(t, v));
+    }
+    return titles.map((t) => EXD.get(t));
+  }
+  function exForget() { EXCAT = null; EXD.clear(); }
+  const EXsel = (store.get('ex', '') || '').split('\n').filter(Boolean).slice(0, 4);
+  let EXm = store.get('exm', 'e1');
+  const EXM = { e1: ['Best e1RM', 'kg', fInt], top: ['Heaviest set', 'kg', f1], vol: ['Volume', 't per week', f1], sets: ['Working sets', 'per week', fInt] };
+  const wkOf = (iso) => +d3.utcMonday.floor(parse(iso));
+  const bestOf = (ss, k) => { const v = ss.map((s) => s[k]).filter((x) => x != null); return v.length ? d3.max(v) : null; };
+  async function drawExCmp() {
+    const cat = await exCatalog(), titles = cat.exercises.map((e) => e.title);
+    if (!titles.length) { $('ex-pick').replaceChildren(); return empty($('exc'), 'No exercises in Hevy yet'); }
+    for (let i = EXsel.length - 1; i >= 0; i -= 1) if (!titles.includes(EXsel[i])) EXsel.splice(i, 1);
+    if (!EXsel.length) {
+      Object.values(cat.main_lifts).forEach((ts) => { const t = ts.find((x) => titles.includes(x)); if (t && EXsel.length < 3) EXsel.push(t); });
+      titles.forEach((t) => { if (EXsel.length < 3 && !EXsel.includes(t)) EXsel.push(t); });
+    }
+    const shown = [...new Set([...EXsel, ...titles.slice(0, 18)])];
+    const redraw = () => { store.set('ex', EXsel.join('\n')); drawExCmp(); };
+    picks($('ex-pick'), shown.map((t) => [t, t]), EXsel, 4, redraw);
+    const dl = $('ex-all'); dl.replaceChildren(...titles.map((t) => { const o = el('option'); o.value = t; return o; }));
+    segs($('ex-mode'), Object.entries(EXM).map(([k, v]) => [k, v[0]]), EXm, (k) => { EXm = k; store.set('exm', k); drawExCmp(); });
+    const det = await exDetail(EXsel);
+    const D = DATA, P = D.period, pe = parse(P.end), ps = parse(P.start);
+    const a = d3.utcDay.count(ps, pe) < 55 ? parse(P.chart_start) : ps, wk = mondays(a, pe).map((d) => +d);
+    const [lab, unit, f] = EXM[EXm];
+    const series = EXsel.map((t, j) => {
+      const byW = d3.group(det[j].sessions.filter((s) => s.date >= fIso(a) && s.date <= P.end), (s) => wkOf(s.date));
+      return { name: t, color: SER4[j], pts: wk.map((w) => {
+        const ss = byW.get(w) || [];
+        const v = { e1: bestOf(ss, 'e1rm'), top: bestOf(ss, 'top_kg'), vol: d3.sum(ss, (s) => s.volume_kg) / 1000, sets: d3.sum(ss, (s) => s.n_sets) }[EXm];
+        return { x: w, v: ss.length || EXm === 'vol' || EXm === 'sets' ? v : null };
+      }) };
+    });
+    $('ex-sub').textContent = `${lab}${unit ? ', ' + unit : ''}, per week.${a < ps ? ' The period is short, so this shows the last 12 weeks.' : ''}${EXm === 'e1' ? ` e1RM uses sets of ${cat.e1rm_max_reps} reps or fewer, so high-rep exercises can have gaps.` : ''} Click a name for its full history.`;
+    legend($('ex-leg'), EXsel.map((t, j) => [SER4[j], exLink(t)]));
+    lines($('exc'), series, { label: `${lab} per week for ${EXsel.join(', ')}`, f, xf: (v) => fDate(new Date(v)), zero: EXm === 'vol' || EXm === 'sets',
+      tipTitle: (v) => `Week of ${fDateLong(new Date(v))}`, tipF: (v) => `${f(v)} ${unit}`, none: 'None of these exercises were trained in this range' });
+    const long = d3.utcDay.count(ps, pe) > 40, s4 = fIso(d3.utcDay.offset(ps, 27)), e4 = fIso(d3.utcDay.offset(pe, -27));
+    table($('ex-table'), ['Exercise', 'Sessions', 'Sets', 'Volume, t', 'Heaviest, kg', 'Best e1RM', 'e1RM change', 'Records'], EXsel.map((t, j) => {
+      const ss = det[j].sessions.filter((s) => s.date >= P.start && s.date <= P.end);
+      const first = bestOf(ss.filter((s) => s.date <= s4), 'e1rm'), last = bestOf(ss.filter((s) => s.date >= e4), 'e1rm');
+      const ch = long && first && last ? el('span', `hd-chip ${last - first > 1 ? 'g' : last - first < -1 ? 'b' : 'n'}`, `${fS1(last - first)} kg`) : '—';
+      return [exLink(t), fInt(ss.length), fInt(d3.sum(ss, (s) => s.n_sets)), f1(d3.sum(ss, (s) => s.volume_kg) / 1000), fmt(bestOf(ss, 'top_kg'), f1), fmt(bestOf(ss, 'e1rm'), fInt), ch,
+        fInt(det[j].prs.filter((p) => p.date >= P.start && p.date <= P.end).length)];
+    }));
+  }
+  $('ex-find').addEventListener('change', (e) => {
+    const t = e.target.value.trim(); e.target.value = '';
+    if (!EXCAT || !EXCAT.exercises.some((x) => x.title === t) || EXsel.includes(t)) return;
+    if (EXsel.length >= 4) EXsel.shift();
+    EXsel.push(t); store.set('ex', EXsel.join('\n')); safeAsync('excmp', drawExCmp);
+  });
+  async function safeAsync(name, fn) { try { await fn(); } catch (e) { console.error(name, e); } }
+
+  // ---- training tab: one exercise --------------------------------------------------------
+  let EX = store.get('exone', ''), exScroll = false;
+  async function drawExercise() {
+    const cat = await exCatalog(), titles = cat.exercises.map((e) => e.title);
+    const card = $('ex-one');
+    if (!titles.length) { $('x-title').textContent = 'No exercises in Hevy yet'; return; }
+    if (!titles.includes(EX)) EX = Object.values(cat.main_lifts).flat().find((t) => titles.includes(t)) || titles[0];
+    const sel = $('x-sel');
+    sel.replaceChildren(...cat.exercises.map((e) => { const o = el('option', null, `${e.title} · ${e.sessions} sessions`); o.value = e.title; return o; }));
+    sel.value = EX;
+    const [x] = await exDetail([EX]);
+    const D = DATA, P = D.period, ps = parse(P.start), pe = parse(P.end), a = parse(P.chart_start), tr = parse(D.today);
+    const all = x.sessions.filter((s) => s.date <= P.end), inP = all.filter((s) => s.date >= P.start), view = all.filter((s) => s.date >= fIso(a));
+    const useE1 = view.filter((s) => s.e1rm != null).length >= Math.max(1, view.length / 2), k = useE1 ? 'e1rm' : 'top_kg', kl = useE1 ? 'e1RM' : 'heaviest set';
+    const s4 = fIso(d3.utcDay.offset(ps, 27)), e4 = fIso(d3.utcDay.offset(pe, -27));
+    const now = bestOf(all.filter((s) => s.date >= e4), k), start = bestOf(inP.filter((s) => s.date <= s4), k);
+    const best = all.filter((s) => s[k] != null).reduce((p, q) => (!p || q[k] > p[k] ? q : p), null);
+    const prs = x.prs.filter((p) => p.date <= P.end), prIn = prs.filter((p) => p.date >= P.start);
+    const lastS = all[all.length - 1];
+    $('x-title').textContent = `${EX}: ${now != null ? `${fInt(now)} kg ${kl}` : `no sessions in the last 4 weeks of the period`}`;
+    $('x-sub').textContent = `${periodLabel(P)}. ${useE1 ? `e1RM is estimated from the best set of ${cat.e1rm_max_reps} reps or fewer (Epley).` : `Most sets are over ${cat.e1rm_max_reps} reps, so this uses the heaviest set instead of e1RM.`}${x.lift ? ` Counts toward the main lift ${x.lift}.` : ''}`;
+    const T = [
+      [`Best ${kl}, to the period end`, best ? `${fInt(best[k])} kg` : '—', best ? fDateLong(parse(best.date)) : 'no sessions'],
+      [`Change in ${kl}`, now != null && start != null && d3.utcDay.count(ps, pe) > 40 ? `${fS1(now - start)} kg` : '—', 'first vs last 4 weeks of the period'],
+      ['Sessions', fInt(inP.length), `${fInt(d3.sum(inP, (s) => s.n_sets))} working sets`],
+      ['Volume', `${f1(d3.sum(inP, (s) => s.volume_kg) / 1000)} t`, 'weight × reps, working sets'],
+      ['Records', fInt(prIn.length), 'new best e1RM in the period'],
+      ['Last trained', lastS ? fDate(parse(lastS.date)) : '—', lastS ? `${d3.utcDay.count(parse(lastS.date), tr)} days ago` : ''],
+    ];
+    $('x-tiles').replaceChildren(...T.map(([l, v, c]) => { const b = el('div', 'hd-tile'); b.append(el('div', 'hd-tl', l), el('div', 'hd-tv', v), el('div', 'hd-ts', c)); return b; }));
+    // progress: grey dots per session, weekly best line, records in orange, goal line
+    const goal = useE1 && x.goal_kg ? x.goal_kg : null;
+    $('x-ch').textContent = `${useE1 ? 'Estimated 1RM' : 'Heaviest set'} per session`;
+    $('x-chsub').textContent = `Grey dots are sessions, the line is the best of each week, orange marks a record. ${fDate(a)} to ${fDateLong(pe)}.${goal ? ` Dashed line: your ${x.lift} goal of ${fInt(goal)} kg.` : ''}`;
+    const byW = d3.group(view, (s) => wkOf(s.date));
+    const wkLine = mondays(a, pe).map((d) => ({ x: +d + 3 * DAY, v: bestOf(byW.get(+d) || [], k) })).filter((p) => p.v != null);
+    const dots = view.filter((s) => s[k] != null).map((s) => ({ x: +parse(s.date), v: s[k], s }));
+    const box = $('x-chart');
+    if (!dots.length) empty(box, 'No sessions of this exercise in this range');
+    else {
+      const r = lines(box, [{ name: 'Best of the week', color: C.s1, pts: wkLine }], {
+        label: `${EX} ${kl} per session`, f: fInt, xf: (v) => fDate(new Date(v)), H: 280, dots: false, xDomain: [+a, +pe + DAY / 2],
+        refs: goal ? [{ v: goal, label: `Goal ${fInt(goal)} kg` }] : [],
+        marks: useE1 ? prs.filter((p) => p.date >= fIso(a)).map((p) => ({ x: +parse(p.date), v: p.e1rm })) : [],
+        tipTitle: (v) => `Week of ${fDateLong(d3.utcMonday.floor(new Date(v)))}`, tipF: (v) => `${f1(v)} kg`,
+      });
+      const svg = d3.select(box).select('svg');
+      svg.insert('g', ':scope > path').selectAll('circle').data(dots).join('circle').attr('cx', (p) => r.x(p.x)).attr('cy', (p) => r.y(p.v)).attr('r', 3).style('fill', C.muted)
+        .append('title').text((p) => `${fDateLong(new Date(p.x))}: ${f1(p.v)} kg; sets ${p.s.sets.map(([w, n]) => `${fG(w || 0)}×${fG(n || 0)}`).join(', ')}`);
+    }
+    // sets per week
+    const wk2 = mondays(a, pe).map((d) => ({ x: +d, v: d3.sum(byW.get(+d) || [], (s) => s.n_sets) }));
+    const b2 = $('x-sets'), W2 = b2.clientWidth, H2 = 180;
+    const svg2 = svgIn(b2, W2, H2, `${EX} working sets per week`);
+    const y2 = d3.scaleLinear([0, d3.max(wk2, (w) => w.v) || 1], [H2 - 26, 10]).nice(4), yt2 = y2.ticks(4).filter(Number.isInteger);
+    const m2 = { l: textW(svg2, yt2.map(fInt)) + 12, r: 8, b: 26 };
+    const xb = d3.scaleBand(wk2.map((w) => w.x), [m2.l, W2 - m2.r]).paddingInner(0.25);
+    if (xb.bandwidth() > 28) xb.paddingInner(1 - 28 / xb.step());
+    grid(svg2, y2, yt2, m2.l, W2 - m2.r); yAxis(svg2, y2, yt2, fInt, m2.l);
+    const every = Math.ceil(wk2.length / Math.max(2, Math.floor((W2 - m2.l) / 64)));
+    xAxis(svg2, d3.axisBottom(xb).tickValues(wk2.filter((w, i) => i % every === 0).map((w) => w.x)).tickFormat((v) => fDate(new Date(v))), H2 - m2.b);
+    svg2.append('g').selectAll('path').data(wk2.filter((w) => w.v)).join('path').attr('d', (w) => vbar(xb(w.x), xb.bandwidth(), y2(0), y2(w.v))).style('fill', C.s1)
+      .append('title').text((w) => `Week of ${fDateLong(new Date(w.x))}: ${w.v} sets`);
+    // records and recent sessions
+    const rp = prs.filter((p) => p.date >= fIso(a)).reverse().slice(0, 8);
+    $('x-prs-empty').hidden = rp.length > 0;
+    table($('x-prs'), ['Date', 'Set', 'e1RM', 'Gain'], rp.map((p) => [fDateLong(parse(p.date)), `${fG(p.weight_kg)} kg × ${fG(p.reps)}`, `${f1(p.e1rm)} kg`, el('span', 'hd-good', `+${f1(p.e1rm - p.prev_e1rm)} kg`)]));
+    const grp = (sets) => d3.rollups(sets, (v) => v.length, ([w, n]) => `${w ? `${fG(w)} kg` : 'bodyweight'} × ${fG(n || 0)}`).map(([t, n]) => (n > 1 ? `${n} × ${t}` : t)).join(', ');
+    $('x-sess-empty').hidden = inP.length > 0;
+    table($('x-sess'), ['Date', 'Working sets', 'Volume, kg', useE1 ? 'Best e1RM' : 'Heaviest'], inP.slice(-10).reverse().map((s) => [fDateLong(parse(s.date)), grp(s.sets), fInt(s.volume_kg), fmt(s[k], f1)]));
+    if (exScroll) { exScroll = false; card.scrollIntoView({ block: 'start' }); }
+  }
+  $('x-sel').addEventListener('change', (e) => { EX = e.target.value; store.set('exone', EX); safeAsync('exercise', drawExercise); });
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ex]'); if (!b) return;
+    EX = b.dataset.ex; store.set('exone', EX); exScroll = true;
+    if (S.tab === 'training') safeAsync('exercise', drawExercise); else location.hash = 'training';
   });
 
   // ---- settings tab ------------------------------------------------------------------
@@ -1287,6 +1714,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${r.status}`);
       SET = body; drawSettings(false); setMsg('Saved. The dashboard now uses these values.', 'g');
+      exForget(); CDATA = null;
       load();
     } catch (e) { setMsg(`Not saved: ${e.message.replace(/^Not saved: /, '')}`, 'b'); } finally { btn.disabled = false; }
   });

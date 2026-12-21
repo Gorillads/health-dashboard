@@ -174,6 +174,7 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
             "strength": goals.strength_goals(e1rm, cfg.goals.strength_e1rm_kg, p_end),
         },
         "plan": plan,
+        "main_lifts": cfg.training.main_lifts,
         "weight_band": {"pct": list(band), "source": band_source},
         "sync": load.sync_state(conn),
     }

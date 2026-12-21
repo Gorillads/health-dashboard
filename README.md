@@ -17,7 +17,9 @@ optional (backup data only).
 | M4 | Google Health adapter (steps, calories burned, resting HR, HRV, sleep) | done, needs a check on real data |
 | V1 | Redesign: tabs, period picker, compare-to, week strip, tiles with sparklines | done |
 | V2 | Overview: shared timeline, goal weight with ETA, weekly targets, strength goals | done |
-| V3-V5 | Compare tab; Recap; correlations | planned |
+| Settings | Settings tab: goals, targets, lifts, profile edited in the app | done |
+| V3 | Compare tab (A/B periods, metrics over time, exercises side by side), exercise view on Training | done |
+| V4-V5 | Recap; correlations | planned |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -176,11 +178,25 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 | Overview | Headline, 16 tiles (value, change vs the comparison, weekly sparkline), rule flags, a timeline of calories, weight, training time, steps and sleep on shared dates (daily up to 120 days, weekly beyond), and goals |
 | Nutrition | Calories vs TDEE, macros, protein per kg, calories by weekday, fiber and water, TDEE by method, logging consistency |
 | Body | Bodyweight and trend, weekly weight change against the band, Hevy body measurements |
-| Training | Sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
+| Training | One exercise in detail (pick it, or click an exercise name anywhere): best and change in e1RM, progress chart with records and goal, sets per week, records, recent sessions. Then sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
 | Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
-| Compare, Recap | Placeholders for V3 and V4 |
+| Compare | Two weeks, months or 4-week blocks side by side (all 16 stats with change), A and B by day, metrics over time (pick up to 4), exercises side by side (pick up to 4) |
+| Recap | Placeholder for V4 |
 | Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
 | Settings | Goals, targets, profile, TDEE and training settings, edited in the app (see below) |
+
+### Compare
+
+| Part | How it works |
+|---|---|
+| A and B | Pick weeks, months or 4-week blocks. "Latest" skips one that has barely started (under 3 days of a week, 7 of a month, 14 of a block). Totals such as workouts or volume are compared per day when A and B differ in length. This part ignores the period at the top. |
+| A and B by day | Day 1 is the first day of each period. Training time, volume and sets are shown as running totals, so a slow start is easy to see. |
+| Metrics over time | Follows the period at the top. Up to 120 days: each point is the 7 days up to that date. Longer: one point per week. "One chart" scales every line from its own low to its own high; "Own scales" gives each measure its own row. |
+| Exercises side by side | Best e1RM, heaviest set, volume or working sets per week for up to 4 exercises, plus a table for the period. e1RM change compares the first and last 4 weeks of the period (periods over 40 days). |
+
+API: `GET /api/compare?a_start=&a_end=&b_start=&b_end=` (dates; at most 400 days each),
+`GET /api/exercises` (all exercises, most sets first) and
+`GET /api/exercises/detail?title=...&title=...` (sessions, records and goal, up to 6).
 
 ### Settings tab
 
@@ -321,7 +337,8 @@ src/healthdash/
   cli.py               `hd` command
   db/                  connection, migrations (PRAGMA user_version), raw payload store
   adapters/            one package per source (base.py defines the contract)
-  metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py)
+  metrics/             pure calculations (calc.py), DB queries (load.py), page data (dashboard.py,
+                       compare.py, exercises.py), periods (period.py), goals (goals.py)
   web/                 FastAPI app and the static page
 tests/                 pytest; fixtures are synthetic or anonymised, never real exports
 ```

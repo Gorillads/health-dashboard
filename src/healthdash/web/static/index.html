@@ -118,6 +118,22 @@
   </section>
 
   <section class="hd-view" data-view="training" hidden>
+    <div class="hd-card hd-exone" id="ex-one">
+      <div class="hd-card-head"><h2 id="x-title">Exercise</h2>
+        <label class="hd-exsel">Exercise <select class="hd-select" id="x-sel"></select></label></div>
+      <p class="hd-sub" id="x-sub">Tip: click an exercise name in Goals, Compare or the records table to open it here.</p>
+      <div class="hd-tiles" id="x-tiles"></div>
+      <div class="hd-subchart"><div class="hd-subchart-h" id="x-ch"></div><p class="hd-sub" id="x-chsub"></p>
+        <div class="hd-legend"><span><i class="hd-sw hd-sw-dot hd-c-muted"></i>Session</span><span><i class="hd-sw hd-c1"></i>Best of the week</span><span><i class="hd-sw hd-sw-dot hd-c2"></i>Record</span></div>
+        <div class="hd-chart hd-chart-auto" id="x-chart"></div></div>
+      <div class="hd-two">
+        <div class="hd-subchart"><div class="hd-subchart-h">Working sets per week</div><div class="hd-chart hd-chart-auto" id="x-sets"></div></div>
+        <div class="hd-subchart"><div class="hd-subchart-h">Records, newest first</div><p class="hd-sub" id="x-prs-empty" hidden>No records in this range.</p>
+          <div class="hd-table-wrap"><table class="hd-table" id="x-prs"></table></div></div>
+      </div>
+      <div class="hd-subchart"><div class="hd-subchart-h">Recent sessions in the period (last 10)</div><p class="hd-sub" id="x-sess-empty" hidden>No sessions in the period.</p>
+        <div class="hd-table-wrap"><table class="hd-table" id="x-sess"></table></div></div>
+    </div>
     <div class="hd-charts">
       <div class="hd-card"><h2>Sessions per week</h2>
       <p class="hd-sub">Workouts logged in Hevy, <span class="hd-range"></span>. Dashed line: average of complete weeks.</p>
@@ -163,8 +179,43 @@
   </section>
 
   <section class="hd-view" data-view="compare" hidden>
-    <div class="hd-card hd-soon"><h2>Compare is coming next</h2>
-      <p class="hd-sub">Pick two weeks, months or 4-week blocks and see every stat side by side with the change. Chart any metrics over time, and put exercises side by side. Until then, the Compare to setting in the top bar shows the change on every Overview tile.</p></div>
+    <div class="hd-hero">
+      <h1 id="cmp-find">Comparing…</h1>
+      <p>Pick two weeks, months or 4-week blocks. Every stat is shown side by side with the change. This part does not follow the period at the top.</p>
+    </div>
+    <div class="hd-card hd-cmpctl">
+      <div class="hd-seg" id="cmode" role="group" aria-label="Compare by"></div>
+      <label>Period A <select class="hd-select" id="ca"></select></label>
+      <label>Period B <select class="hd-select" id="cb"></select></label>
+      <button type="button" class="hd-btn" id="cq1">Latest vs the one before</button>
+      <button type="button" class="hd-btn" id="cq2">Latest vs a year earlier</button>
+    </div>
+    <div class="hd-card">
+      <h2>A and B side by side</h2>
+      <p class="hd-sub" id="cmp-note"></p>
+      <div class="hd-table-wrap"><table class="hd-table hd-num hd-cmp" id="cmp-table"></table></div>
+    </div>
+    <div class="hd-two">
+      <div class="hd-card"><div class="hd-card-head"><h2>A and B by day</h2><select class="hd-select" id="cs1" aria-label="Measure for the first day-by-day chart"></select></div>
+        <p class="hd-sub">Day 1 is the first day of each period.</p><div class="hd-legend" id="cc1-leg"></div><div class="hd-chart hd-chart-auto" id="cc1"></div></div>
+      <div class="hd-card"><div class="hd-card-head"><h2>A and B by day</h2><select class="hd-select" id="cs2" aria-label="Measure for the second day-by-day chart"></select></div>
+        <p class="hd-sub">Day 1 is the first day of each period.</p><div class="hd-legend" id="cc2-leg"></div><div class="hd-chart hd-chart-auto" id="cc2"></div></div>
+    </div>
+    <div class="hd-card">
+      <div class="hd-card-head"><h2>Metrics over time</h2><div class="hd-seg" id="mt-mode" role="group" aria-label="Chart style"></div></div>
+      <p class="hd-sub">Pick up to 4. Follows the period at the top.</p>
+      <div class="hd-picks" id="mt-pick" role="group" aria-label="Measures"></div>
+      <p class="hd-sub" id="mt-sub"></p><div class="hd-legend" id="mt-leg"></div><div class="hd-chart hd-chart-auto" id="mt"></div>
+    </div>
+    <div class="hd-card">
+      <div class="hd-card-head"><h2>Exercises side by side</h2><div class="hd-seg" id="ex-mode" role="group" aria-label="Measure"></div></div>
+      <p class="hd-sub">Pick up to 4 exercises. Follows the period at the top.</p>
+      <div class="hd-picks" id="ex-pick" role="group" aria-label="Exercises"></div>
+      <input class="hd-in wide hd-find" id="ex-find" list="ex-all" placeholder="Find another exercise…" aria-label="Find another exercise">
+      <datalist id="ex-all"></datalist>
+      <p class="hd-sub" id="ex-sub"></p><div class="hd-legend" id="ex-leg"></div><div class="hd-chart hd-chart-auto" id="exc"></div>
+      <div class="hd-table-wrap"><table class="hd-table hd-num" id="ex-table"></table></div>
+    </div>
   </section>
 
   <section class="hd-view" data-view="recap" hidden>
