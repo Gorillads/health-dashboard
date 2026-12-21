@@ -325,6 +325,7 @@ Fitbit / Pixel Watch through the Google Health API (v4). Read-only scopes only:
 uv run hd google auth        # browser opens; choose your account, tick all boxes
 uv run hd sync google        # first run reads the last 365 days
 uv run hd google summary     # compare a few complete days with the Fitbit app
+uv run hd google probe       # sleep, resting HR or HRV empty? shows granted access and what Google returns
 ```
 
 Google shows "Google hasn't verified this app": expected for a personal project. Click

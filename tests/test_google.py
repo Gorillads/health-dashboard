@@ -248,3 +248,25 @@ def test_cli_loopback_sign_in(tmp_path, client_file, monkeypatch):
     tok = gsetup.run_loopback_auth(cfg, open_browser=False, timeout=5)
     assert tok["code"] == "abc" and seen["redirect"].startswith("http://127.0.0.1:")
     assert gsetup.token_store(cfg).load()["refresh_token"] == "r" * 30
+
+
+# ---- probe -------------------------------------------------------------------------------
+def test_probe_reports_scopes_and_counts(tmp_path, client_file):
+    from healthdash.adapters.google_health import probe
+
+    fake = FakeGoogle()
+    seed(fake)
+    fake.hrv.clear()
+    fake.rhr = {TODAY - timedelta(days=200): 55}          # only old data
+    _, gc, _ = make(tmp_path, client_file, fake)
+    out = {r["type"]: r for r in probe.run(gc, TODAY)}
+    assert out["sleep"]["filtered"]["n"] == 2
+    assert out["daily-resting-heart-rate"]["filtered"]["n"] == 0
+    old = out["daily-resting-heart-rate"]["unfiltered"]
+    assert old["n"] == 1 and old["newest"] == TODAY - timedelta(days=200)
+    assert probe.describe(out["daily-heart-rate-variability"]["unfiltered"]) == "0 records"
+    assert "to" in probe.describe(old) and "55" not in probe.describe(old)
+    tok = {"scope": oauth.SCOPES[0] + " " + oauth.SCOPES[2]}
+    assert [ok for _, ok in probe.scope_report(tok)] == [True, False, True]
+    assert probe.scope_report({})[0][1] is None
+    assert probe.scope_report(tok)[1][0] == "health_metrics_and_measurements"

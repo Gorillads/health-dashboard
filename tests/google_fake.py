@@ -101,9 +101,14 @@ class FakeGoogle:
         return httpx.Response(200, json=out)
 
     def _list(self, dtype: str, params: dict) -> httpx.Response:
-        f = params["filter"]
-        lo, hi = re.findall(r'"(\d{4}-\d{2}-\d{2})"', f)
-        lo, hi = date.fromisoformat(lo), date.fromisoformat(hi)
+        f = params.get("filter")
+        if f:
+            lo, hi = re.findall(r'"(\d{4}-\d{2}-\d{2})"', f)
+            lo, hi = date.fromisoformat(lo), date.fromisoformat(hi)
+        else:                                   # no filter: everything, newest first
+            f, lo, hi = f"{dtype.replace('-', '_')}.date >=", date.min, date.max
+            if dtype == "sleep":
+                f = "sleep.interval.civil_end_time >="
         if dtype == "daily-resting-heart-rate":
             assert f.startswith("daily_resting_heart_rate.date >=")
             pts = [{"dailyRestingHeartRate": {"date": gdate(d), "beatsPerMinute": str(v)}}

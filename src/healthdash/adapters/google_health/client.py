@@ -82,6 +82,12 @@ class GoogleHealthClient:
                 return
             body = {**body, "pageToken": r["nextPageToken"]}
 
+    def list_points_unfiltered(self, data_type: str, page_size: int) -> list[dict]:
+        """First page only, newest first, no filter (used by `hd google probe`)."""
+        r = self._call("GET", f"users/me/dataTypes/{data_type}/dataPoints",
+                       params={"pageSize": page_size})
+        return r.get("dataPoints", [])
+
     def list_points(self, data_type: str, filter_: str, page_size: int | None = None
                     ) -> Iterator[dict]:
         params: dict = {"filter": filter_}

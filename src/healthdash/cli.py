@@ -395,6 +395,36 @@ def sync_google(full: bool = typer.Option(False, "--full",
         raise typer.Exit(1)
 
 
+@google_app.command("probe")
+def google_probe() -> None:
+    """Why sleep, resting HR or HRV are empty: granted access and what Google returns.
+    Prints dates and counts only, never health values or tokens."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from healthdash.adapters.google_health import oauth, probe
+    from healthdash.adapters.google_health.client import GoogleHealthClient
+    from healthdash.adapters.google_health.setup import manager, token_store
+
+    cfg, _ = _db()
+    typer.echo(f"Google: {_google_status_text(cfg)}")
+    typer.echo("\nAccess granted at sign-in:")
+    for name, ok in probe.scope_report(token_store(cfg).load()):
+        typer.echo(f"  {name:36} {'unknown' if ok is None else 'yes' if ok else 'NO'}")
+    try:
+        tm = manager(cfg)
+    except oauth.OAuthError as e:
+        typer.echo(f"ERROR {e}", err=True)
+        raise typer.Exit(2) from None
+    today = datetime.now(ZoneInfo(cfg.timezone)).date()
+    typer.echo(f"\nNewest {probe.SAMPLE} records per type (last 30 days / no date filter):")
+    with GoogleHealthClient(tm.access_token) as client:
+        for r in probe.run(client, today):
+            typer.echo(f"  {r['type']}")
+            typer.echo(f"    last 30 days    {probe.describe(r['filtered'])}")
+            typer.echo(f"    no date filter  {probe.describe(r['unfiltered'])}")
+
+
 @google_app.command("summary")
 def google_summary(days: int = typer.Option(14, "--days")) -> None:
     """Recent daily values, to compare with the Fitbit / Google Health app."""
