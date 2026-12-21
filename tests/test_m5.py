@@ -182,12 +182,13 @@ def test_scheduler_runs_inside_app_and_shares_the_sync_lock(cfg, monkeypatch):
     app = create_app(cfg, syncers=[("Hevy", src)], schedule=True)
     with TestClient(app, base_url="http://127.0.0.1:8765") as c:
         import time
-        for _ in range(200):
-            if ran and c.get("/api/status").json()["schedule"]["last_sync"]:
+        for _ in range(500):                    # sync, then backup, in the same tick
+            sc = c.get("/api/status").json()["schedule"]
+            if sc["last_sync"] and (sc["last_backup"] or sc["last_backup_error"]):
                 break
             time.sleep(0.01)
-        sc = c.get("/api/status").json()["schedule"]
-        assert sc["running"] and sc["last_sync"]["ok"] and sc["last_backup"]
+        assert sc["running"] and sc["last_sync"]["ok"]
+        assert sc["last_backup"] and sc["last_backup_error"] is None
     assert len(ran) == 1
 
 
