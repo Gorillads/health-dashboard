@@ -83,6 +83,43 @@ def status() -> None:
                    f"error: {r['last_error'] or '-'}")
 
 
+@app.command()
+def check() -> None:
+    """Run every dashboard calculation on your data and report problems. Prints counts and
+    pass/fail only (no health values, no secrets), so the output is safe to share."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from healthdash import selfcheck
+
+    cfg, conn = _db()
+    today = datetime.now(ZoneInfo(cfg.timezone)).date()
+    typer.echo(f"healthdash check, {today}, schema v{schema_version(conn)}\n")
+    cov = selfcheck.coverage(conn, today)
+    typer.echo(f"Data from {cov['first_date'] or '(none)'}. Days with data (all / last 28):")
+    for m, v in cov["metrics"].items():
+        typer.echo(f"  {m:12} {v['days']:6} / {v['last_28']:2}   source: {v['source']}")
+    w = cov["workouts"]
+    typer.echo(f"  {'workouts':12} {w['total']:6} / {w['last_28']:2}   "
+               f"without end time: {w['no_end_time']}\n")
+    results = selfcheck.checks(conn, cfg, today)
+    bad = [r for r in results if not r["ok"]]
+    typer.echo(f"Calculations: {len(results) - len(bad)} of {len(results)} passed")
+    for r in results:
+        mark = "ok  " if r["ok"] else "FAIL"
+        slow = "  (slow)" if r["ms"] > 2000 else ""
+        typer.echo(f"  {mark} {r['check']:40} {r['ms']:6} ms{slow}")
+        if r["error"]:
+            typer.echo(f"       {r['error']}")
+    notes = selfcheck.notes(conn, cfg, today)
+    typer.echo("\nNotes:" + ("" if notes else " none"))
+    for n in notes:
+        typer.echo(f"  - {n}")
+    conn.close()
+    if bad:
+        raise typer.Exit(1)
+
+
 @sync_app.command("hevy")
 def sync_hevy(full: bool = typer.Option(False, "--full", help="Re-read everything from Hevy.")
               ) -> None:

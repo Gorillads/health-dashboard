@@ -56,6 +56,19 @@ uv run hd status
 
 `hd status` shows which secrets are configured (yes/no), never their values.
 
+### Checking the dashboard on your data
+
+```powershell
+uv run hd check
+```
+
+Runs every calculation behind the page (each period, Recap, Compare, correlations, exercises)
+on your database and prints pass/fail with timings, how many days have each measure, and
+notes on anything that makes numbers wrong or empty (a main lift with no matching Hevy
+exercise, exercises without a muscle group, missing calorie targets, few weigh-ins, stale
+syncs). It prints counts only, no health values and no secrets, so the output is safe to
+share when asking for help. Exit code 1 if any calculation fails.
+
 ## Hevy
 
 Needs Hevy Pro. Create a key on the API key page at https://developers.hevy.com and put it in `.env` as
