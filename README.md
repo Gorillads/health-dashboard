@@ -230,12 +230,16 @@ Charts show at least 12 weeks so short periods still have context; the Overview 
 exactly the period. The period and comparison are remembered in the browser; the tab is in the
 address (`#nutrition`), so reload and the back button work.
 
-**Zoom per chart.** Every time chart has a − / + bar above it. − shows more history: 6 months,
-1 year, 2 years, then all data (from the first data point), always ending where the period
-ends. + steps back toward the period. Only steps longer than the period are offered. Each
-chart remembers its own zoom in the browser. A zoomed chart loads its own range from
-`/api/dashboard` (cached until the next sync or period change); tiles, flags and tables keep
-following the period. "Hard sets per muscle" (one week) has no zoom.
+**Zoom per chart.** Every time chart has a − / + bar above it and zooms like a map: a click
+on − widens the span by one smooth step, holding − keeps widening it until you let go, and +
+does the same the other way. Ctrl + scroll (or a trackpad pinch) over a chart zooms freely.
+The span always ends where the period ends and runs from the period up to all data (from the
+first data point); the label shows the span shown. Each chart remembers its own zoom in the
+browser. All history is fetched once (`/api/dashboard?period=custom&start=<first date>`) and
+cut to the span in the browser, so the animation draws real data every frame. Calories by
+weekday and rep ranges are averages over the range, so they are refetched for the exact
+range when the zoom comes to rest. Tiles, flags and tables keep following the period.
+"Hard sets per muscle" (one week) has no zoom.
 
 API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, `6m`, `12m`,
 `all`, `y2026`, `w2026-11-16` (the week holding that date) or `custom` with `start` and `end`

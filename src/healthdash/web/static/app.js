@@ -1027,59 +1027,177 @@
   }, 60000);
 
   // ---- zoom: every time chart can show more history than the period ----------------------
-  // − shows more (6 months, 1 year, 2 years, all data), + goes back toward the period. The
-  // wider range is fetched as its own /api/dashboard payload and cached until the next load.
-  // Date ticks gain the year when a chart spans most of a year or more.
+  // Like a map: hold − to keep widening the time span, hold + to narrow it, a click moves one
+  // smooth step, and Ctrl + scroll (or a trackpad pinch) over a chart zooms freely. The span
+  // always ends where the period ends. All history is fetched once per page load and cut to
+  // the span in the browser, so every frame of the animation is drawn from real data.
+  // Charts that show an aggregate (calories by weekday, rep ranges) are refetched for the
+  // exact range when the zoom comes to rest.
   let TICKY = false;
   const fTickY = d3.utcFormat("%b '%y"), fTick = (d) => (TICKY ? fTickY(d) : fDate(d));
   const longRange = (a, b) => { TICKY = d3.utcDay.count(a, b) > 300; };
-  const ZLV = [['6m', 182, '6 months'], ['12m', 365, '1 year'], ['2y', 730, '2 years']];
-  const ZC = new Map();
-  function zLevels(D) {
-    const P = D.period, pe = parse(P.end), cs = parse(P.chart_start), first = P.first_date ? parse(P.first_date) : cs;
-    const span = d3.utcDay.count(cs, pe) + 1, out = [['period', null, 'Period']];
-    ZLV.forEach(([k, n, l]) => { if (n > span * 1.2 && d3.utcDay.offset(pe, -(n - 1)) > first) out.push([k, fIso(d3.utcDay.offset(pe, -(n - 1))), l]); });
-    if (first < cs) out.push(['all', fIso(first), `All, since ${d3.utcFormat('%b %Y')(first)}`]);
-    return out;
+  const NOZOOM = new Set(['chart-volume']);            // one week only: nothing to zoom
+  const ZAGG = new Set(['chart-weekday', 'chart-reps']);
+  const ZS = {}, ZDRAW = {}, ZEXACT = new Map();
+  let ZALL = null;                                     // all-history payload, or its promise
+  const STEP = 1.6, HOLD_MS = 220, HOLD_RATE = 1.3;    // per click; e-folds per second held
+  function zReset() { ZALL = null; ZEXACT.clear(); Object.keys(ZS).forEach((k) => delete ZS[k]); }
+  function zBounds() {
+    const P = DATA.period, pe = parse(P.end), cs = parse(P.chart_start);
+    const first = P.first_date ? parse(P.first_date) : cs, min = d3.utcDay.count(cs, pe) + 1;
+    return { pe, min, max: Math.max(min, d3.utcDay.count(first, pe) + 1), first };
   }
-  // The start date for chart `id` (ISO), or null for the period. Draws the − / + bar.
-  function zStart(id, redraw) {
-    const box = $(id); if (!box || !DATA) return null;
-    const lv = zLevels(DATA);
-    let i = lv.findIndex(([k]) => k === store.get('zoom.' + id, 'period'));
-    if (i < 0) i = 0;
-    let bar = box.previousElementSibling;
-    if (!bar || !bar.classList.contains('hd-zoom')) { bar = el('div', 'hd-zoom'); box.before(bar); }
-    bar.hidden = lv.length < 2;
-    const set = (j) => { store.set('zoom.' + id, lv[j][0]); redraw(); };
-    const out = el('button', null, '−'), inn = el('button', null, '+');
-    out.type = inn.type = 'button';
-    out.title = 'Show more history'; inn.title = 'Show less history';
-    out.setAttribute('aria-label', `Show more history in this chart`); inn.setAttribute('aria-label', 'Show less history in this chart');
-    out.disabled = i >= lv.length - 1; inn.disabled = i === 0;
-    out.addEventListener('click', () => set(i + 1)); inn.addEventListener('click', () => set(i - 1));
-    const lab = el('span', 'hd-zoom-l', lv[i][2]);
-    bar.replaceChildren(lab, out, inn);
-    return lv[i][1];
+  function zSpan(id) {
+    const b = zBounds();
+    if (ZS[id] == null) ZS[id] = +store.get('zd.' + id, 0) || b.min;
+    return Math.min(b.max, Math.max(b.min, ZS[id]));
   }
-  // The dashboard payload for chart `id`: DATA, or the zoomed range (null while it loads).
-  function zData(id, redraw) {
-    const a = zStart(id, redraw); if (!a) return DATA;
-    const k = `${a}|${DATA.period.end}`, c = ZC.get(k);
-    if (c && !(c instanceof Promise)) return c;
-    if (!c) {
-      ZC.set(k, fetch(`/api/dashboard?period=custom&start=${a}&end=${DATA.period.end}&cmp=none`)
+  const zAt = (id) => zSpan(id) <= zBounds().min + 0.5;   // showing just the period
+  function zStartIso(id) { const b = zBounds(); return fIso(d3.utcDay.offset(b.pe, -(Math.round(zSpan(id)) - 1))); }
+  function zLabel(id) {
+    const b = zBounds(), s = zSpan(id);
+    if (s <= b.min + 0.5) return 'Period';
+    if (s >= b.max - 0.5) return `All, since ${d3.utcFormat('%b %Y')(b.first)}`;
+    if (s < 84) return `${Math.round(s / 7)} weeks`;
+    if (s < 700) return `${Math.round(s / 30.44)} months`;
+    return `${(s / 365.25).toFixed(1)} years`;
+  }
+  function zAll() {
+    if (ZALL && !(ZALL instanceof Promise)) return ZALL;
+    if (!ZALL) {
+      const P = DATA.period, gen = DATA;
+      ZALL = fetch(`/api/dashboard?period=custom&start=${P.first_date || P.chart_start}&end=${P.end}&cmp=none`)
         .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
-        .then((body) => { ZC.set(k, body); redraw(); })
-        .catch((e) => { ZC.delete(k); console.error('zoom', e); }));
+        .then((body) => { if (DATA !== gen) return; ZALL = body; Object.keys(ZS).forEach((id) => zDraw(id)); })
+        .catch((e) => { ZALL = null; console.error('zoom', e); });
     }
     return null;
   }
-  const NOZOOM = new Set(['chart-volume']);   // one week only: nothing to zoom
-  function runChart(id, fn) {
+  // The all-history payload cut to start at `a` (ISO date).
+  function zSlice(A, a) {
+    const wk = fIso(d3.utcMonday.floor(parse(a)));
+    const keep = (rows, k, v) => (rows || []).filter((r) => r[k] >= v);
+    const each = (o, k, v) => Object.fromEntries(Object.entries(o || {}).map(([n, rows]) => [n, keep(rows, k, v)]));
+    return { ...A, daily: keep(A.daily, 'date', a), weekly: keep(A.weekly, 'week', wk),
+      sessions: keep(A.sessions, 'date', a), e1rm: each(A.e1rm, 'week', wk),
+      measurements: each(A.measurements, 'date', a),
+      tdee: { ...A.tdee, history: keep(A.tdee.history, 'week', wk) },
+      training: { ...A.training, weeks: keep(A.training.weeks, 'week', wk) },
+      volume: { ...A.volume, weeks: A.volume.weeks.filter((w) => w >= wk),
+                by_week: Object.fromEntries(Object.entries(A.volume.by_week).filter(([w]) => w >= wk)) },
+      period: { ...A.period, start: a, chart_start: wk } };
+  }
+  function zExact(a) {
+    const k = `${a}|${DATA.period.end}`, c = ZEXACT.get(k);
+    if (c && !(c instanceof Promise)) return c;
+    if (!c) {
+      const gen = DATA;
+      ZEXACT.set(k, fetch(`/api/dashboard?period=custom&start=${a}&end=${DATA.period.end}&cmp=none`)
+        .then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`))))
+        .then((body) => { if (DATA !== gen) return; ZEXACT.set(k, body); ZAGG.forEach((id) => zDraw(id)); })
+        .catch((e) => { ZEXACT.delete(k); console.error('zoom', e); }));
+    }
+    return null;
+  }
+  // The dashboard payload for chart `id` at its span (null while history loads).
+  function zPayload(id, moving) {
+    if (zAt(id)) return DATA;
+    const a = zStartIso(id);
+    if (ZAGG.has(id)) return moving ? null : zExact(a);
+    const A = zAll(); return A ? zSlice(A, a) : null;
+  }
+  function zDraw(id, moving) { if (ZDRAW[id]) ZDRAW[id](moving); }
+  function zSettle(id) {
+    store.set('zd.' + id, zAt(id) ? '' : String(Math.round(zSpan(id))));
+    zDraw(id, false);
+  }
+  const ZANIM = {};
+  function zAnimate(id, to) {
+    const b = zBounds(), from = zSpan(id); to = Math.min(b.max, Math.max(b.min, to));
+    if (Math.abs(to - from) < 0.5) return;
+    if (to > b.min) zAll();
+    cancelAnimationFrame(ZANIM[id]);
+    const t0 = performance.now(), dur = 480, ease = d3.easeCubicInOut;
+    let last = null;
+    const frame = (t) => {
+      const k = Math.min(1, (t - t0) / dur);
+      ZS[id] = Math.exp(Math.log(from) + (Math.log(to) - Math.log(from)) * ease(k));   // even on a log scale, like a map
+      const s = zStartIso(id);
+      if (s !== last) { last = s; zDraw(id, k < 1); }
+      if (k < 1) ZANIM[id] = requestAnimationFrame(frame); else zSettle(id);
+    };
+    ZANIM[id] = requestAnimationFrame(frame);
+  }
+  function zHold(id, dir) {             // keep zooming while the button is held
+    cancelAnimationFrame(ZANIM[id]);
+    if (dir > 0) zAll();
+    let prev = performance.now(), last = null;
+    const frame = (t) => {
+      const b = zBounds();
+      ZS[id] = Math.min(b.max, Math.max(b.min, zSpan(id) * Math.exp(dir * HOLD_RATE * (t - prev) / 1000)));
+      prev = t;
+      const s = zStartIso(id);
+      if (s !== last) { last = s; zDraw(id, true); }
+      ZANIM[id] = requestAnimationFrame(frame);
+    };
+    ZANIM[id] = requestAnimationFrame(frame);
+  }
+  // The − / + bar above chart `id`, built once; returns nothing.
+  function zBar(id, redraw) {
+    const box = $(id); if (!box || !DATA) return;
+    ZDRAW[id] = redraw;
+    let bar = box.previousElementSibling;
+    if (!bar || !bar.classList.contains('hd-zoom')) {
+      bar = el('div', 'hd-zoom'); box.before(bar);
+      const lab = el('span', 'hd-zoom-l'), out = el('button', null, '−'), inn = el('button', null, '+');
+      out.type = inn.type = 'button'; out.dataset.dir = '1'; inn.dataset.dir = '-1';
+      out.title = 'More history (hold to keep zooming out, Ctrl + scroll on the chart works too)';
+      inn.title = 'Less history (hold to keep zooming in)';
+      out.setAttribute('aria-label', 'Show more history in this chart'); inn.setAttribute('aria-label', 'Show less history in this chart');
+      bar.append(lab, out, inn);
+      [out, inn].forEach((btn) => {
+        const dir = +btn.dataset.dir;
+        let t0 = 0, timer = null, held = false;
+        const end = () => {
+          if (!t0) return;
+          clearTimeout(timer);
+          if (held) { cancelAnimationFrame(ZANIM[id]); zSettle(id); } else zAnimate(id, zSpan(id) * STEP ** dir);
+          t0 = 0; held = false;
+        };
+        btn.addEventListener('pointerdown', (e) => {
+          if (btn.disabled || e.button !== 0) return;
+          t0 = performance.now(); btn.setPointerCapture(e.pointerId);
+          timer = setTimeout(() => { held = true; zHold(id, dir); }, HOLD_MS);
+        });
+        btn.addEventListener('pointerup', end); btn.addEventListener('pointercancel', end);
+        btn.addEventListener('click', (e) => { if (e.detail === 0) zAnimate(id, zSpan(id) * STEP ** dir); });   // keyboard
+      });
+      let wheelT = null;
+      box.addEventListener('wheel', (e) => {
+        if (!e.ctrlKey || bar.hidden) return;
+        e.preventDefault(); cancelAnimationFrame(ZANIM[id]);
+        const b = zBounds();
+        if (e.deltaY > 0) zAll();
+        ZS[id] = Math.min(b.max, Math.max(b.min, zSpan(id) * Math.exp(e.deltaY * 0.006)));
+        cancelAnimationFrame(ZANIM['w' + id]);
+        ZANIM['w' + id] = requestAnimationFrame(() => zDraw(id, true));
+        clearTimeout(wheelT); wheelT = setTimeout(() => zSettle(id), 250);
+      }, { passive: false });
+    }
+    const b = zBounds(), s = zSpan(id);
+    bar.hidden = b.max <= b.min;
+    bar.querySelector('.hd-zoom-l').textContent = zLabel(id);
+    bar.querySelector('[data-dir="1"]').disabled = s >= b.max - 0.5;
+    bar.querySelector('[data-dir="-1"]').disabled = s <= b.min + 0.5;
+  }
+  // For charts that hold all their data already (exercise views): the start date, or null.
+  function zStart(id, redraw) { zBar(id, redraw); return zAt(id) ? null : zStartIso(id); }
+  // For charts drawn from the dashboard payload: the payload cut to the zoom (null: loading).
+  function zData(id, redraw, moving) { zBar(id, redraw); return zPayload(id, moving); }
+  function runChart(id, fn, moving) {
     const box = $(id); if (!box) return;
-    const D = NOZOOM.has(id) ? DATA : zData(id, () => runChart(id, fn));
-    if (!D) return empty(box, 'Loading more history…');
+    const D = NOZOOM.has(id) ? DATA : zData(id, (mv) => runChart(id, fn, mv), moving);
+    if (!D) { if (!box.querySelector('svg')) empty(box, 'Loading more history…'); return; }
     longRange(parse(D.period.chart_start), parse(D.period.end));
     try { fn(box, D); } catch (e) { console.error(id, e); empty(box, 'This chart could not be drawn.'); }
     TICKY = false;
@@ -1160,7 +1278,7 @@
       const body = await r.json();
       if (!r.ok) throw new Error(body.detail || `HTTP ${r.status}`);
       if (my !== seq) return;          // a newer request is on its way
-      DATA = body; ZC.clear(); drawAll();
+      DATA = body; zReset(); drawAll();
     } catch (e) {
       if (S.period !== '12w' && /period|custom|week|year/.test(e.message)) { S.period = '12w'; store.set('period', '12w'); return load(); }
       $('finding').textContent = 'Could not load data';
@@ -1425,7 +1543,7 @@
     return k === 'ton' ? tot / 1000 : tot;
   }
   function drawMT() {
-    const D = zData('mt', () => safe('mt', drawMT)); if (!D) return empty($('mt'), 'Loading more history…');
+    const D = zData('mt', () => safe('mt', drawMT)); if (!D) { if (!$('mt').querySelector('svg')) empty($('mt'), 'Loading more history…'); return; }
     const P = D.period, box = $('mt');
     longRange(parse(P.start), parse(P.end));
     picks($('mt-pick'), MT.map((m) => [m.k, m.l]), MTsel, 4, () => { store.set('mt', MTsel.join(',')); drawMT(); });
