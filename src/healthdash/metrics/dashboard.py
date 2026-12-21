@@ -7,7 +7,7 @@ from datetime import UTC, date, datetime, timedelta
 from statistics import mean
 
 from healthdash.config import Config
-from healthdash.metrics import calc, load, period
+from healthdash.metrics import calc, goals, load, period
 
 E1RM_WEEKS = 26      # the e1RM chart shows at least this many weeks
 PR_MAX = 25          # newest PRs listed for the period
@@ -162,6 +162,14 @@ def build(conn: sqlite3.Connection, cfg: Config, today: date,
                      "prs": prs, "prs_in_period": len(in_period)},
         "measurements": load.measurements(conn, until),
         "period": period_block,
+        "sessions": [{**x, "date": x["date"].isoformat()} for x in sess if x["date"] >= cs],
+        "goals": {
+            "weight": goals.weight_goal(days, plan, cfg.goals.weight_kg, p_end),
+            "week": goals.week_targets(
+                days, sess, vol, p_end, sessions_target=cfg.goals.sessions_per_week,
+                tracked=cfg.training.tracked_muscles, band=cfg.training.volume_band),
+            "strength": goals.strength_goals(e1rm, cfg.goals.strength_e1rm_kg, p_end),
+        },
         "plan": plan,
         "weight_band": {"pct": list(band), "source": band_source},
         "sync": load.sync_state(conn),

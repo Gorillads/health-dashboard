@@ -134,3 +134,16 @@ def test_build_period_block(conn):
     assert none["compare"] is None and none["compare_stats"] is None
     # a year-ago comparison before the first data point is left out
     assert dashboard.build(conn, Config(), TODAY, "4w", compare="yoy")["period"]["compare"] is None
+
+
+def test_build_goals_and_sessions(conn):
+    seed(conn)
+    cfg = Config.model_validate({"goals": {"strength_e1rm_kg": {"Squat": 200}}})
+    out = dashboard.build(conn, cfg, TODAY)
+    g = out["goals"]
+    assert g["weight"]["target_kg"] == 92 and g["weight"]["source"] == "MacrosFirst plan"
+    assert g["week"]["week"] == "2026-11-30"           # Tuesday: too early, last week shown
+    assert g["week"]["sessions"] == 1 and g["week"]["sessions_target"] == 4
+    assert g["strength"][0]["lift"] == "Squat" and g["strength"][0]["status"] == "on_track"
+    assert [s["date"] for s in out["sessions"]][-1] == "2026-12-05"
+    assert out["sessions"][0].keys() >= {"date", "minutes", "working_sets", "tonnage_kg"}

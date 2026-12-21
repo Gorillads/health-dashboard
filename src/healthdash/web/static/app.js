@@ -784,6 +784,164 @@
     });
   }
 
+  // ---- overview: timeline ----------------------------------------------------------------
+  // One row per measure, all on the same dates. Daily up to 120 days, weekly averages beyond.
+  function timelineRows(D) {
+    const P = D.period, byDay = new Map(D.daily.map((r) => [r.date, r]));
+    const mins = new Map();
+    D.sessions.forEach((s) => mins.set(s.date, (mins.get(s.date) || 0) + (s.minutes || 0)));
+    const a = parse(P.start), b = parse(P.end), n = d3.utcDay.count(a, b) + 1;
+    const days = d3.range(n).map((i) => {
+      const d = d3.utcDay.offset(a, i), k = fIso(d), r = byDay.get(k) || {};
+      const worn = r.steps != null && r.steps >= 1000;
+      return { date: d, days: 1, kcal: r.kcal_in ?? null, target: r.kcal_target ?? null, burn: worn ? r.kcal_out : null,
+        weight: r.weight_kg ?? null, trend: r.trend_kg ?? null, min: mins.get(k) || 0, steps: worn ? r.steps : null,
+        sleep: r.sleep_min != null ? r.sleep_min / 60 : null };
+    });
+    if (n <= 120) {   // daily: smooth the burn line over 7 days, it is noisy day to day
+      days.forEach((r, i) => { const w = days.slice(Math.max(0, i - 6), i + 1).map((q) => q.burn).filter((v) => v != null); r.burnLine = w.length >= 3 ? d3.mean(w) : null; });
+      return { daily: true, rows: days };
+    }
+    const weeks = d3.groups(days, (r) => fIso(d3.utcMonday.floor(r.date))).map(([, rs]) => {
+      const m = (k) => { const v = rs.map((r) => r[k]).filter((x) => x != null); return v.length ? d3.mean(v) : null; };
+      const lastT = rs.map((r) => r.trend).filter((x) => x != null).pop() ?? null;
+      return { date: rs[0].date, days: rs.length, kcal: m('kcal'), target: m('target'), burn: m('burn'), burnLine: m('burn'),
+        weight: null, trend: lastT, min: d3.sum(rs, (r) => r.min) * 7 / rs.length, steps: m('steps'), sleep: m('sleep') };
+    });
+    return { daily: false, rows: weeks };
+  }
+
+  function drawTimeline(el, D) {
+    const { daily, rows } = timelineRows(D);
+    $('tl-sub').textContent = `${daily ? 'Daily values' : 'Weekly averages (training: minutes per week)'} for ${periodLabel(D.period)}, the same dates on every row. Hover to read one ${daily ? 'day' : 'week'} across all rows.`;
+    if (!rows.some((r) => r.kcal != null || r.trend != null || r.min)) return empty(el, 'No data in this period');
+    const lanes = [
+      { k: 'kcal', l: 'Calories in', h: 110, f: fInt, kind: 'bar', c: C.s1, ext: (r) => [r.kcal, r.target, r.burnLine], floor: 0.7 },
+      { k: 'trend', l: 'Weight, kg', h: 90, f: f1, kind: 'line', c: C.s1, ext: (r) => [r.trend, r.weight] },
+      { k: 'min', l: daily ? 'Training, minutes' : 'Training, minutes per week', h: 70, f: fInt, kind: 'bar', c: C.s2, ext: (r) => [r.min] },
+      { k: 'steps', l: 'Steps per day', h: 70, f: d3.format('~s'), kind: 'bar', c: C.s3, ext: (r) => [r.steps] },
+      { k: 'sleep', l: 'Sleep, hours', h: 70, f: d3.format('~f'), kind: 'line', c: C.s1, ext: (r) => [r.sleep] },
+    ].filter((L) => rows.some((r) => L.ext(r).some((v) => v != null && v !== 0)));
+    const gap = 24, W = el.clientWidth, H = d3.sum(lanes, (L) => L.h + gap) + 24;
+    const svg = svgIn(el, W, H, 'Calories, weight, training time, steps and sleep on a shared timeline');
+    const scales = lanes.map((L) => {
+      const vals = rows.flatMap(L.ext).filter((v) => v != null);
+      let [lo, hi] = d3.extent(vals);
+      if (L.kind === 'bar') lo = L.floor ? Math.min(lo, hi * L.floor) : 0;
+      if (lo === hi) { lo -= 1; hi += 1; }
+      return d3.scaleLinear([lo, hi], [0, 1]).nice(L.h > 80 ? 3 : 2);
+    });
+    const ml = textW(svg, lanes.flatMap((L, i) => scales[i].ticks(L.h > 80 ? 3 : 2).map(L.f))) + 10;
+    const m = { l: ml, r: 8 };
+    const x = d3.scaleBand(rows.map((r) => r.date), [m.l, W - m.r]).paddingInner(rows.length > 60 ? 0.15 : 0.25);
+    if (x.bandwidth() > 28) x.paddingInner(1 - 28 / x.step());   // a week of days: keep bars slim
+    const cx = (r) => x(r.date) + x.bandwidth() / 2;
+    let top = 0;
+    lanes.forEach((L, i) => {
+      const y = scales[i].copy().range([top + L.h, top + 22]);
+      L.y = y;
+      svg.append('text').attr('class', 'hd-lane').attr('x', 0).attr('y', top + 8).text(L.l);
+      const yt = y.ticks(L.h > 80 ? 3 : 2);
+      grid(svg, y, yt, m.l, W - m.r); yAxis(svg, y, yt, L.f, m.l);
+      if (L.kind === 'bar') {
+        const base = y.domain()[0];
+        svg.append('g').selectAll('path').data(rows.filter((r) => r[L.k])).join('path').style('fill', L.c)
+          .style('opacity', (r) => (r.days < 7 && !daily ? 0.5 : 1))
+          .attr('d', (r) => vbar(x(r.date), x.bandwidth(), y(base), y(r[L.k]), 3));
+      }
+      if (L.k === 'kcal') {
+        svg.append('path').datum(rows.filter((r) => r.target != null)).attr('class', 'hd-ref')
+          .attr('d', d3.line().x(cx).y((r) => y(r.target)).curve(d3.curveStepAfter));
+        svg.append('path').datum(rows).attr('fill', 'none').style('stroke', C.s2).attr('stroke-width', 2)
+          .attr('d', d3.line().defined((r) => r.burnLine != null).x(cx).y((r) => y(r.burnLine)));
+      }
+      if (L.kind === 'line') {
+        if (L.k === 'trend' && daily) svg.append('g').selectAll('circle').data(rows.filter((r) => r.weight != null)).join('circle')
+          .attr('cx', cx).attr('cy', (r) => y(r.weight)).attr('r', 2.5).style('fill', C.muted);
+        svg.append('path').datum(rows).attr('fill', 'none').style('stroke', L.c).attr('stroke-width', 2)
+          .attr('d', d3.line().defined((r) => r[L.k] != null).x(cx).y((r) => y(r[L.k])));
+      }
+      top += L.h + gap;
+    });
+    const every = Math.ceil(rows.length / Math.max(2, Math.floor((W - m.l) / 70)));
+    svg.append('g').selectAll('text').data(rows.filter((r, i) => i % every === 0)).join('text')
+      .attr('x', cx).attr('y', H - 4).attr('text-anchor', 'middle').text((r) => fDate(r.date));
+    const tp = tip(el);
+    const line = svg.append('line').attr('class', 'hd-cross').attr('y1', 14).attr('y2', H - 20).style('opacity', 0);
+    svg.append('rect').attr('x', m.l).attr('width', Math.max(0, W - m.l - m.r)).attr('height', H).attr('fill', 'transparent')
+      .on('pointermove', (ev) => {
+        const [px, py] = d3.pointer(ev, svg.node());
+        const i = Math.max(0, Math.min(rows.length - 1, Math.floor((px - m.l) / x.step()))), r = rows[i];
+        line.attr('x1', cx(r)).attr('x2', cx(r)).style('opacity', 1);
+        const kc = (v) => (v == null ? '—' : `${fInt(v)} kcal`);
+        tp.show(cx(r), py, daily ? fDateLong(r.date) : `Week of ${fDateLong(r.date)}${r.days < 7 ? ` (${r.days} days)` : ''}`, [
+          ['Calories in', r.kcal == null ? 'not logged' : kc(r.kcal), C.s1], ['Target', kc(r.target), null],
+          ['Burned (watch)', kc(r.burn), C.s2],
+          ...(daily ? [['Weigh-in', r.weight == null ? 'none' : `${f1(r.weight)} kg`, C.muted]] : []),
+          ['Trend weight', r.trend == null ? '—' : `${f1(r.trend)} kg`, C.s1],
+          [daily ? 'Training' : 'Training / week', r.min ? `${fInt(r.min)} min` : 'rest', C.s2],
+          ['Steps', r.steps == null ? '—' : fInt(r.steps), C.s3], ['Sleep', r.sleep == null ? '—' : hm(r.sleep), C.s1]]);
+      })
+      .on('pointerleave', () => { line.style('opacity', 0); tp.hide(); });
+  }
+
+  // ---- overview: goals -------------------------------------------------------------------
+  function goalRow(label, value, frac) {
+    const g = document.createElement('div'); g.className = 'hd-goal';
+    const r = document.createElement('div'); r.className = 'hd-goal-r';
+    const a = document.createElement('span'); a.textContent = label;
+    const b = document.createElement('b'); b.textContent = value;
+    r.append(a, b);
+    const t = document.createElement('div'); t.className = 'hd-track';
+    t.setAttribute('role', 'img'); t.setAttribute('aria-label', `${label}: ${Math.round((frac || 0) * 100)}%`);
+    const i = document.createElement('i'); i.style.width = `${Math.max(0, Math.min(1, frac || 0)) * 100}%`;
+    if (frac >= 1) i.className = 'done';
+    t.appendChild(i); g.append(r, t);
+    return g;
+  }
+  function goalCol(title, children, note) {
+    const col = document.createElement('div');
+    const h = document.createElement('h3'); h.textContent = title; col.appendChild(h);
+    children.forEach((c) => col.appendChild(c));
+    if (note) { const p = document.createElement('p'); p.className = 'hd-goal-note'; p.textContent = note; col.appendChild(p); }
+    return col;
+  }
+  const fMonthYear = d3.utcFormat('%B %Y');
+  function drawGoals(D) {
+    const G = D.goals, cols = [];
+    const w = G.weight;
+    if (!w) cols.push(goalCol('Goal weight', [], 'No goal weight. Set one in MacrosFirst, or weight_kg under [goals] in config.toml.'));
+    else {
+      const g = (v) => `${v > 0 ? '+' : ''}${fInt(v * 1000)} g a week`;
+      const note = {
+        reached: 'Goal reached.',
+        on_track: `${f1(Math.abs(w.left_kg))} kg to go: about ${Math.ceil(w.weeks_to_go)} weeks at your 4-week rate of ${g(w.rate_kg_week)}, around ${w.eta ? fMonthYear(parse(w.eta)) : '—'}.`,
+        flat: `${f1(Math.abs(w.left_kg))} kg to go. Weight is about flat over the last 4 weeks${w.rate_kg_week != null ? ` (${g(w.rate_kg_week)})` : ''}, so there is no estimated date.`,
+        away: `${f1(Math.abs(w.left_kg))} kg to go, but the last 4 weeks moved away from the goal (${g(w.rate_kg_week)}).`,
+      }[w.status];
+      cols.push(goalCol('Goal weight', [goalRow(`${f1(w.start_kg)} kg at start, goal ${f1(w.target_kg)} kg`, `${f1(w.current_kg)} kg`, w.progress)],
+        `${note} Goal from ${w.source}.`));
+    }
+    const k = G.week;
+    const of = (a, b) => `${a} of ${b}`;
+    cols.push(goalCol(`Week of ${fDate(parse(k.week))}${k.complete ? '' : ' (so far)'}`, [
+      goalRow('Protein on target', `${of(k.protein_days, k.logged_days)} logged days`, k.logged_days ? k.protein_days / k.logged_days : 0),
+      goalRow('Calories within 10% of target', `${of(k.kcal_band_days, k.logged_days)} logged days`, k.logged_days ? k.kcal_band_days / k.logged_days : 0),
+      goalRow('Workouts', of(k.sessions, k.sessions_target), k.sessions_target ? k.sessions / k.sessions_target : 0),
+      goalRow(`Muscles with ${DATA.volume.band[0]}–${DATA.volume.band[1]} hard sets`, of(k.muscles_in_band, k.muscles_tracked), k.muscles_tracked ? k.muscles_in_band / k.muscles_tracked : 0),
+    ], `${k.logged_days} of ${k.days} days logged.${k.complete ? '' : ' The week is not over yet.'}`));
+    if (!G.strength.length) cols.push(goalCol('Strength goals (e1RM)', [], 'No strength goals yet. Add e1RM goals per main lift under [goals.strength_e1rm_kg] in config.toml.'));
+    else {
+      cols.push(goalCol('Strength goals (e1RM)', G.strength.map((s) => {
+        const txt = s.current_kg == null ? `no sessions in 4 weeks / ${fInt(s.goal_kg)} kg`
+          : `${fInt(s.current_kg)} / ${fInt(s.goal_kg)} kg` + ({ reached: ', reached', on_track: `, about ${Math.ceil(s.weeks_to_go)} weeks`, flat: ', flat lately', too_little_data: '' }[s.status] || '');
+        return goalRow(s.lift, txt, s.progress);
+      }), 'Current: best e1RM of the last 4 weeks. Weeks to go: straight line through the last 12 weekly bests.'));
+    }
+    $('goals').replaceChildren(...cols);
+    $('goals-sub').textContent = D.period.live ? 'As of today.' : `As it stood on ${fDateLong(parse(D.period.end))}.`;
+  }
+
   function drawOverview(D) {
     const P = D.period, s = P.stats, p = P.compare_stats;
     let h;
@@ -842,7 +1000,11 @@
   const safe = (name, fn) => { try { fn(); } catch (e) { console.error(name, e); } };
   function drawTab() {
     if (!DATA) return;
-    if (S.tab === 'overview') safe('tiles', () => drawTiles(DATA));
+    if (S.tab === 'overview') {
+      safe('tiles', () => drawTiles(DATA)); safe('goals', () => drawGoals(DATA));
+      const el = $('chart-timeline');
+      try { drawTimeline(el, DATA); } catch (e) { console.error('timeline', e); empty(el, 'This chart could not be drawn.'); }
+    }
     if (S.tab === 'nutrition') safe('tdee', () => drawTdeeTable(DATA));
     if (S.tab === 'training') safe('prs', () => drawPrs(DATA));
     (TAB_CHARTS[S.tab] || []).forEach(([id, fn]) => {

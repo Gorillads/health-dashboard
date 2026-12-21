@@ -16,7 +16,8 @@ optional (backup data only).
 | M3 | Dashboard v1 with rule flags, multi-method TDEE | done |
 | M4 | Google Health adapter (steps, calories burned, resting HR, HRV, sleep) | done, needs a check on real data |
 | V1 | Redesign: tabs, period picker, compare-to, week strip, tiles with sparklines | done |
-| V2-V5 | Overview timeline and goals; Compare tab; Recap; correlations | planned |
+| V2 | Overview: shared timeline, goal weight with ETA, weekly targets, strength goals | done |
+| V3-V5 | Compare tab; Recap; correlations | planned |
 | M5 | Hourly scheduler, nightly backup, Windows autostart | |
 
 ## Source of truth per metric
@@ -172,13 +173,34 @@ API: `GET /api/dashboard?period=12w&cmp=prev`. `period` is `week`, `4w`, `12w`, 
 
 | Tab | Shows |
 |---|---|
-| Overview | Headline, 16 tiles (value, change vs the comparison, weekly sparkline), rule flags |
+| Overview | Headline, 16 tiles (value, change vs the comparison, weekly sparkline), rule flags, a timeline of calories, weight, training time, steps and sleep on shared dates (daily up to 120 days, weekly beyond), and goals |
 | Nutrition | Calories vs TDEE, macros, protein per kg, calories by weekday, fiber and water, TDEE by method, logging consistency |
 | Body | Bodyweight and trend, weekly weight change against the band, Hevy body measurements |
 | Training | Sessions, tonnage, e1RM of the main lifts, hard sets per muscle (last full week and by week), rep ranges, PRs in the period |
 | Recovery | Steps, sleep, resting heart rate and HRV (Google Health) |
 | Compare, Recap | Placeholders for V3 and V4 |
 | Data | Last sync and error per stream, Google sign-in state, how the numbers are worked out |
+
+### Goals
+
+Set in `config.toml` (copy the `[goals]` block from `config.example.toml`):
+
+```toml
+[goals]
+sessions_per_week = 4    # weekly workout target
+weight_kg = 0            # goal weight; 0 = use the MacrosFirst plan's target weight
+
+[goals.strength_e1rm_kg] # e1RM goal per main lift; 0 = none
+"Squat" = 200
+"Bench press" = 150
+"Deadlift" = 250
+```
+
+| Goal | How it is worked out |
+|---|---|
+| Goal weight | Progress from the plan's start weight to the goal. The estimated date uses the trend change over the last 4 weeks; if that is under 20 g a week or moving away, no date is shown. |
+| This week | Protein on target and calories within 10% (logged days), workouts against `sessions_per_week`, tracked muscles inside `volume_band`. Early in a week (under 3 days) the previous week is shown. |
+| Strength | Current: best e1RM of the last 4 weeks. Weeks to go: a straight line through the last 12 weekly bests (needs 4 or more). |
 
 Tile notes: averages use only days with data (an unlogged day is unknown, not zero). Steps
 and calories burned use days the watch was worn (1,000+ steps). Rule flags always use the last

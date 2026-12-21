@@ -37,3 +37,12 @@ tracked_muscles = ["chest", "lats", "upper_back", "shoulders", "biceps", "tricep
 "Squat" = ["Squat (Barbell)"]
 "Bench press" = ["Bench Press (Barbell)"]
 "Deadlift" = ["Deadlift (Barbell)"]
+
+[goals]
+sessions_per_week = 4    # weekly workout target on the Overview
+weight_kg = 0            # goal weight; 0 = use the MacrosFirst plan's target weight
+
+[goals.strength_e1rm_kg] # e1RM goal per main lift (names as in [training.main_lifts]); 0 = none
+"Squat" = 0
+"Bench press" = 0
+"Deadlift" = 0

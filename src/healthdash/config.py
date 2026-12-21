@@ -68,6 +68,14 @@ class Training(BaseModel):
     }
 
 
+class Goals(BaseModel):
+    sessions_per_week: int = 4
+    # Goal weight; None or 0 = use the MacrosFirst plan's target weight.
+    weight_kg: float | None = None
+    # Main lift name (as in [training.main_lifts]) -> e1RM goal in kg. 0 = no goal.
+    strength_e1rm_kg: dict[str, float] = {}
+
+
 class Config(BaseModel):
     timezone: str = "Europe/Copenhagen"
     paths: Paths = Field(default_factory=Paths)
@@ -75,6 +83,7 @@ class Config(BaseModel):
     tdee: Tdee = Field(default_factory=Tdee)
     targets: Targets = Field(default_factory=Targets)
     training: Training = Field(default_factory=Training)
+    goals: Goals = Field(default_factory=Goals)
 
 
 def load_config(path: Path = Path("config.toml")) -> Config:
